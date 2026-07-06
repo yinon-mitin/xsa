@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import sys
 from pathlib import Path
 from typing import Annotated
@@ -34,6 +35,7 @@ from xray_subscription_analyzer.request_profiles import (
     profile_warnings,
 )
 from xray_subscription_analyzer.storage.cache import EnrichmentCache
+from xray_subscription_analyzer.validators.xray import configured_binaries, validate_config_file
 
 app = typer.Typer(
     name="xsa",
@@ -461,6 +463,14 @@ def config_build(
     ] = False,
     force: Annotated[bool, typer.Option(help="Overwrite existing generated configs.")] = False,
     user_agent: Annotated[str | None, typer.Option(help="Override request User-Agent.")] = None,
+    validate: Annotated[
+        bool,
+        typer.Option("--validate", help="Validate generated configs with Xray-core."),
+    ] = False,
+    xray_binary: Annotated[
+        list[Path] | None,
+        typer.Option("--xray-binary", help="Xray binary path. Can be supplied multiple times."),
+    ] = None,
 ) -> None:
     """Build generated Xray client configurations."""
 
@@ -489,6 +499,45 @@ def config_build(
         raise typer.Exit(exc.exit_code) from exc
     console.print(f"Generated client configs: {len(result.output_paths)}")
     console.print(f"Manifest written: {result.manifest_path}")
+    if validate:
+        binaries = configured_binaries(xray_binary)
+        if not binaries:
+            console.print(
+                "[yellow]No Xray binary configured or found; validation untested.[/yellow]"
+            )
+            return
+        validation = [
+            item
+            for path in result.output_paths
+            if path.name.endswith(".json")
+            for item in validate_config_file(path, binaries=binaries)
+        ]
+        validation_path = result.manifest_path.parent / "validation.json"
+        validation_path.write_text(
+            json.dumps([item.__dict__ for item in validation], indent=2),
+            encoding="utf-8",
+        )
+        console.print(f"Validation results written: {validation_path}")
+
+
+@app.command()
+def validate(
+    input_value: Annotated[str, typer.Argument(help="Generated Xray config path.")],
+    xray_binary: Annotated[
+        list[Path] | None,
+        typer.Option("--xray-binary", help="Xray binary path. Can be supplied multiple times."),
+    ] = None,
+) -> None:
+    """Validate an existing Xray config file with configured Xray binaries."""
+
+    path = Path(input_value)
+    binaries = configured_binaries(xray_binary)
+    if not binaries:
+        console.print("[yellow]No Xray binary configured or found; validation untested.[/yellow]")
+        raise typer.Exit(ExitCode.VALIDATE)
+    results = validate_config_file(path, binaries=binaries)
+    console.print_json(data=[item.__dict__ for item in results])
+    raise typer.Exit(ExitCode.OK if all(item.valid for item in results) else ExitCode.VALIDATE)
 
 
 def _run_one_raw_export(
