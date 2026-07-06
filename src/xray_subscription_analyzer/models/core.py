@@ -373,6 +373,45 @@ class EndpointInfrastructure(BaseModel):
     provider_conflicts: list[ProviderConflict] = Field(default_factory=list)
 
 
+class LatencyStats(BaseModel):
+    """Repeated measurement statistics for one latency metric."""
+
+    metric: str
+    sample_count: int
+    minimum_ms: float | None = None
+    average_ms: float | None = None
+    maximum_ms: float | None = None
+    median_ms: float | None = None
+    p95_ms: float | None = None
+    jitter_ms: float | None = None
+    failure_ratio: float = 0.0
+    timestamp: datetime
+
+
+class ReachabilityResult(BaseModel):
+    """Authorized point-in-time endpoint reachability result."""
+
+    host: str
+    port: int
+    state: Literal[
+        "not_tested",
+        "dns_failed",
+        "tcp_unreachable",
+        "tcp_reachable",
+        "tls_failed",
+        "tls_reachable",
+        "timeout",
+        "rate_limited",
+        "indeterminate",
+    ]
+    dns_addresses: list[str] = Field(default_factory=list)
+    tcp_connect_latency_ms: float | None = None
+    tls_handshake_latency_ms: float | None = None
+    latency: list[LatencyStats] = Field(default_factory=list)
+    error_class: str | None = None
+    checked_at: datetime
+
+
 class RoutingRule(BaseModel):
     """Source-faithful routing rule with stable order."""
 
@@ -461,6 +500,7 @@ class InspectReport(BaseModel):
     balancers: list[Balancer] = Field(default_factory=list)
     dns_enrichment: list[DnsEnrichment] = Field(default_factory=list)
     endpoint_infrastructure: list[EndpointInfrastructure] = Field(default_factory=list)
+    reachability: list[ReachabilityResult] = Field(default_factory=list)
     findings: list[AnalysisFinding] = Field(default_factory=list)
     unknown_fields: list[UnknownField] = Field(default_factory=list)
     field_diagnostics: list[FieldPreservationRecord] = Field(default_factory=list)

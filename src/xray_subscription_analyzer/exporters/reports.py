@@ -154,6 +154,11 @@ def render_markdown(report: InspectReport) -> str:
     lines.extend(["", "## Non-Proxy Outbounds", ""])
     action_lines = [_action_line(action) for action in report.actions if action.action != "proxy"]
     lines.extend(action_lines or ["None observed."])
+    lines.extend(["", "## Availability", ""])
+    if report.reachability:
+        lines.append(_dump([item.model_dump(mode="json") for item in report.reachability]))
+    else:
+        lines.append("Not tested.")
     lines.extend(["", "## Unknown Fields", ""])
     unknowns = report.unknown_fields + [
         field for config in report.configurations for field in config.unknown_fields
@@ -230,7 +235,8 @@ def render_json(report: InspectReport) -> dict[str, Any]:
         "balancers": [balancer.model_dump(mode="json") for balancer in report.balancers],
         "findings": [finding.model_dump(mode="json") for finding in report.findings],
         "validation": [],
-        "availability": [],
+        "availability": [item.model_dump(mode="json") for item in report.reachability],
+        "reachability": [item.model_dump(mode="json") for item in report.reachability],
         "unknown_fields": [field.model_dump(mode="json") for field in report.unknown_fields],
         "field_coverage_summary": report.field_coverage_summary.model_dump(mode="json"),
         "field_diagnostics": [

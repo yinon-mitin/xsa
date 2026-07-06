@@ -15,6 +15,7 @@ from rich.table import Table
 from xray_subscription_analyzer import __version__
 from xray_subscription_analyzer.artifacts import collect_source_artifacts
 from xray_subscription_analyzer.batch import inspect_batch, write_aggregate_report
+from xray_subscription_analyzer.checkers.reachability import check_endpoint
 from xray_subscription_analyzer.config import AppConfig
 from xray_subscription_analyzer.enrichers.dns import inspect_hosts_dns
 from xray_subscription_analyzer.enrichers.network import inspect_ip_network
@@ -47,6 +48,7 @@ cache_app = typer.Typer(help="Inspect and clear local caches.", no_args_is_help=
 source_app = typer.Typer(help="Manage workspace subscription sources.", no_args_is_help=True)
 dns_app = typer.Typer(help="Inspect DNS data.", no_args_is_help=True)
 ip_app = typer.Typer(help="Inspect endpoint infrastructure.", no_args_is_help=True)
+endpoint_app = typer.Typer(help="Run authorized endpoint checks.", no_args_is_help=True)
 raw_app = typer.Typer(help="Export protected source artifacts.", no_args_is_help=True)
 config_app = typer.Typer(help="Build generated Xray client configs.", no_args_is_help=True)
 app.add_typer(profile_app, name="profile")
@@ -54,6 +56,7 @@ app.add_typer(cache_app, name="cache")
 app.add_typer(source_app, name="source")
 app.add_typer(dns_app, name="dns")
 app.add_typer(ip_app, name="ip")
+app.add_typer(endpoint_app, name="endpoint")
 app.add_typer(raw_app, name="raw")
 app.add_typer(config_app, name="config")
 console = Console()
@@ -110,6 +113,15 @@ def inspect(
         bool, typer.Option(help="Confirm authorization for active checks.")
     ] = False,
     check: Annotated[bool, typer.Option(help="Run active endpoint checks.")] = False,
+    check_reachability: Annotated[
+        bool,
+        typer.Option("--check-reachability", help="Run authorized DNS/TCP/TLS checks."),
+    ] = False,
+    check_latency: Annotated[
+        bool,
+        typer.Option("--check-latency", help="Collect repeated latency samples."),
+    ] = False,
+    latency_samples: Annotated[int, typer.Option(help="Latency/check sample count.")] = 1,
     user_agent: Annotated[str | None, typer.Option(help="Override request User-Agent.")] = None,
     include_sensitive: Annotated[
         bool,
@@ -160,7 +172,7 @@ def inspect(
     """Create one isolated report from one input."""
 
     configure_logging(verbose=verbose)
-    if check and not authorized:
+    if (check or check_reachability or check_latency) and not authorized:
         console.print("[red]Active checks require --authorized.[/red]")
         raise typer.Exit(ExitCode.USAGE)
     if profile not in {item.name for item in list_profiles()} and profile != "custom":
@@ -204,6 +216,8 @@ def inspect(
                 refresh_cache=refresh_cache,
                 allow_stale_cache=allow_stale_cache,
                 enrich_network=enrich_network,
+                check_reachability=check_reachability or check_latency,
+                latency_samples=latency_samples if check_latency else 1,
             )
         )
     input_value = all_inputs[0]
@@ -226,6 +240,8 @@ def inspect(
                 refresh_cache=refresh_cache,
                 allow_stale_cache=allow_stale_cache,
                 enrich_network=enrich_network,
+                check_reachability=check_reachability or check_latency,
+                latency_samples=latency_samples if check_latency else 1,
             )
         )
     except XsaError as exc:
@@ -298,6 +314,8 @@ def _run_batch_inspect(
     refresh_cache: bool,
     allow_stale_cache: bool,
     enrich_network: bool,
+    check_reachability: bool,
+    latency_samples: int,
 ) -> int:
     if (
         enrich_dns
@@ -310,6 +328,10 @@ def _run_batch_inspect(
     ):
         console.print(
             "[yellow]Passive enrichment is applied to single-input inspect in this phase.[/yellow]"
+        )
+    if check_reachability or latency_samples > 1:
+        console.print(
+            "[yellow]Active checks are applied to single-input inspect in this phase.[/yellow]"
         )
     try:
         results = asyncio.run(
@@ -764,6 +786,34 @@ def ip_inspect(
     except XsaError as exc:
         console.print(f"[red]{exc}[/red]")
         raise typer.Exit(exc.exit_code) from exc
+    console.print_json(data=result.model_dump(mode="json"))
+
+
+@endpoint_app.command("inspect")
+def endpoint_inspect(
+    host: str,
+    port: int,
+    authorized: Annotated[
+        bool,
+        typer.Option("--authorized", help="Confirm authorization for this endpoint check."),
+    ] = False,
+    check_tls: Annotated[bool, typer.Option(help="Attempt a TLS handshake.")] = False,
+    latency_samples: Annotated[int, typer.Option(help="Latency/check sample count.")] = 1,
+) -> None:
+    """Run authorized DNS/TCP/TLS checks against one explicit endpoint."""
+
+    if not authorized:
+        console.print("[red]Endpoint checks require --authorized.[/red]")
+        raise typer.Exit(ExitCode.USAGE)
+    result = asyncio.run(
+        check_endpoint(
+            host,
+            port,
+            samples=max(1, latency_samples),
+            timeout=AppConfig().limits.request_timeout_seconds,
+            check_tls=check_tls,
+        )
+    )
     console.print_json(data=result.model_dump(mode="json"))
 
 

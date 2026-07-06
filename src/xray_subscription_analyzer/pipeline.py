@@ -12,6 +12,7 @@ from xray_subscription_analyzer.analyzers.preservation import (
     summarize_preservation,
 )
 from xray_subscription_analyzer.analyzers.routing import analyze_routing
+from xray_subscription_analyzer.checkers.reachability import check_report_reachability
 from xray_subscription_analyzer.config import AppConfig
 from xray_subscription_analyzer.decoders.base64 import maybe_decode_base64
 from xray_subscription_analyzer.detectors.formats import detect_payload
@@ -54,6 +55,8 @@ async def inspect_input(
     refresh_cache: bool = False,
     allow_stale_cache: bool = False,
     enrich_network: bool = False,
+    check_reachability: bool = False,
+    latency_samples: int = 1,
 ) -> InspectReport:
     """Run the inspect pipeline and write one report."""
 
@@ -126,6 +129,12 @@ async def inspect_input(
             no_cache=no_cache,
             refresh_cache=refresh_cache,
             allow_stale_cache=allow_stale_cache,
+        )
+    if check_reachability:
+        report.reachability = await check_report_reachability(
+            report,
+            samples=max(1, latency_samples),
+            timeout=config.limits.request_timeout_seconds,
         )
     write_report(report, output=output, output_format=output_format)
     if strict_preservation and has_dropped_fields(report.field_diagnostics):
