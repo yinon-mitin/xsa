@@ -14,6 +14,16 @@ from xray_subscription_analyzer.pipeline import inspect_input
 @pytest.mark.asyncio
 async def test_field_preservation_diagnostics_all_statuses(tmp_path: Path) -> None:
     document = {
+        "dns": {
+            "servers": ["1.1.1.1", "8.8.8.8"],
+            "hosts": {"domain:example.test": "127.0.0.1"},
+        },
+        "routing": {
+            "rules": [
+                {"type": "field", "domain": ["example.test"], "outboundTag": "proxy"},
+                {"type": "field", "ip": ["192.0.2.0/24"], "outboundTag": "direct"},
+            ]
+        },
         "outbounds": [
             {
                 "protocol": "vless",
@@ -74,7 +84,24 @@ async def test_field_preservation_diagnostics_all_statuses(tmp_path: Path) -> No
     assert any(
         record.note == "Explicit empty array preserved." for record in report.field_diagnostics
     )
+    assert any(
+        record.note == "String range preserved without numeric coercion."
+        for record in report.field_diagnostics
+    )
+    assert any(record.note == "DNS server order preserved." for record in report.field_diagnostics)
+    assert any(
+        record.note == "Routing rule order preserved." for record in report.field_diagnostics
+    )
+    assert any(record.source_value_type == "integer" for record in report.field_diagnostics)
+    assert any(record.source_value_type == "string" for record in report.field_diagnostics)
+    assert any(
+        record.redaction_reason == "credential or identity-bearing field"
+        for record in report.field_diagnostics
+    )
     assert not has_dropped_fields(report.field_diagnostics)
+    assert report.field_coverage_summary.total_source_fields == len(report.field_diagnostics)
+    assert report.field_coverage_summary.dropped == 0
+    assert report.field_coverage_summary.coverage_percentage == 100.0
     xhttp = report.configurations[0].stream_settings.xhttp_settings
     assert xhttp is not None
     assert xhttp["extra"]["decoded"]["xmux"]["maxConnections"] == 0

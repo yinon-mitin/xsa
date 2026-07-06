@@ -87,20 +87,41 @@ def render_markdown(report: InspectReport) -> str:
         lines.append("None observed.")
     if report.field_diagnostics:
         lines.extend(["", "## Field Preservation Diagnostics", ""])
+        summary = report.field_coverage_summary
         lines.extend(
             [
-                "| Source Pointer | Parser Field | Normalized Field | Report Field | Status |",
-                "| --- | --- | --- | --- | --- |",
+                f"- Total source fields: {summary.total_source_fields}",
+                f"- Preserved: {summary.preserved}",
+                f"- Transformed: {summary.transformed}",
+                f"- Redacted: {summary.redacted}",
+                f"- Unsupported: {summary.unsupported}",
+                f"- Dropped: {summary.dropped}",
+                f"- Coverage: {summary.coverage_percentage:.2f}%",
+                "",
+            ]
+        )
+        lines.extend(
+            [
+                (
+                    "| Source JSON Pointer | Type | Present | Parser Target | Normalized Target | "
+                    "Report Target | Status | Transformation | Redaction | Unsupported |"
+                ),
+                "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
             ]
         )
         for record in report.field_diagnostics:
             lines.append(
                 "| "
-                f"`{record.source_pointer}` | "
-                f"{record.parser_field or ''} | "
-                f"{record.normalized_field or ''} | "
-                f"{record.report_field or ''} | "
-                f"{record.status.value} |"
+                f"`{record.source_json_pointer or record.source_pointer}` | "
+                f"{record.source_value_type or ''} | "
+                f"{record.source_value_present} | "
+                f"{record.parser_target or record.parser_field or ''} | "
+                f"{record.normalized_target or record.normalized_field or ''} | "
+                f"{record.report_target or record.report_field or ''} | "
+                f"{record.status.value} | "
+                f"{record.transformation or ''} | "
+                f"{record.redaction_reason or ''} | "
+                f"{record.unsupported_reason or ''} |"
             )
     lines.append("")
     return "\n".join(lines)
@@ -128,6 +149,7 @@ def render_json(report: InspectReport) -> dict[str, Any]:
         "validation": [],
         "availability": [],
         "unknown_fields": [field.model_dump(mode="json") for field in report.unknown_fields],
+        "field_coverage_summary": report.field_coverage_summary.model_dump(mode="json"),
         "field_diagnostics": [
             record.model_dump(mode="json") for record in report.field_diagnostics
         ],

@@ -9,6 +9,7 @@ from typing import Any
 from xray_subscription_analyzer.analyzers.preservation import (
     build_preservation_diagnostics,
     has_dropped_fields,
+    summarize_preservation,
 )
 from xray_subscription_analyzer.config import AppConfig
 from xray_subscription_analyzer.decoders.base64 import maybe_decode_base64
@@ -91,6 +92,7 @@ async def inspect_input(
             normalized=normalized,
             report=report,
         )
+        report.field_coverage_summary = summarize_preservation(report.field_diagnostics)
     write_report(report, output=output, output_format=output_format)
     if strict_preservation and has_dropped_fields(report.field_diagnostics):
         raise FieldPreservationError("Strict preservation failed: dropped fields were detected.")

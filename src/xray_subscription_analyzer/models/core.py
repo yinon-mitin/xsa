@@ -80,11 +80,32 @@ class FieldPreservationRecord(BaseModel):
     """End-to-end field-preservation mapping."""
 
     source_pointer: str
+    source_json_pointer: str | None = None
+    source_value_type: str | None = None
+    source_value_present: bool = True
     parser_field: str | None = None
+    parser_target: str | None = None
     normalized_field: str | None = None
+    normalized_target: str | None = None
     report_field: str | None = None
+    report_target: str | None = None
     status: PreservationStatus
+    transformation: str | None = None
+    redaction_reason: str | None = None
+    unsupported_reason: str | None = None
     note: str | None = None
+
+
+class FieldCoverageSummary(BaseModel):
+    """Coverage summary for field-preservation diagnostics."""
+
+    total_source_fields: int = 0
+    preserved: int = 0
+    transformed: int = 0
+    redacted: int = 0
+    unsupported: int = 0
+    dropped: int = 0
+    coverage_percentage: float = 100.0
 
 
 class SourceInput(BaseModel):
@@ -296,3 +317,4 @@ class InspectReport(BaseModel):
     findings: list[AnalysisFinding] = Field(default_factory=list)
     unknown_fields: list[UnknownField] = Field(default_factory=list)
     field_diagnostics: list[FieldPreservationRecord] = Field(default_factory=list)
+    field_coverage_summary: FieldCoverageSummary = Field(default_factory=FieldCoverageSummary)
