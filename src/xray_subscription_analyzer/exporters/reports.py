@@ -70,6 +70,69 @@ def render_markdown(report: InspectReport) -> str:
     if report.dns_enrichment:
         lines.extend(["", "### DNS Enrichment", ""])
         lines.append(_dump([item.model_dump(mode="json") for item in report.dns_enrichment]))
+    if report.endpoint_infrastructure:
+        lines.extend(["", "## Endpoint Infrastructure", ""])
+        for index, item in enumerate(report.endpoint_infrastructure, start=1):
+            lines.extend(
+                [
+                    f"### Endpoint {index}",
+                    "",
+                    f"- Endpoint: {item.endpoint}",
+                    f"- IP: {item.ip}",
+                    "",
+                    "#### Address Resolution",
+                    "",
+                    _dump(item.address_resolution),
+                    "",
+                    "#### Reverse DNS",
+                    "",
+                    _dump([record.model_dump(mode="json") for record in item.reverse_dns]),
+                    "",
+                    "#### Registry / RDAP",
+                    "",
+                    _dump([record.model_dump(mode="json") for record in item.registry]),
+                    "",
+                    "#### ASN and BGP",
+                    "",
+                    _dump([record.model_dump(mode="json") for record in item.asn]),
+                    "",
+                    "#### ISP and Network Operator",
+                    "",
+                    _dump(
+                        [
+                            {
+                                "isp": record.isp,
+                                "hosting_provider": record.hosting_provider,
+                                "network_operator": record.network_operator,
+                            }
+                            for record in item.asn
+                        ]
+                    ),
+                    "",
+                    "#### Approximate IP Geolocation",
+                    "",
+                    _dump(
+                        [
+                            {
+                                "country": record.country,
+                                "country_code": record.country_code,
+                                "region": record.region,
+                                "city": record.city,
+                                "provider": record.provider,
+                                "confidence": record.confidence,
+                                "evidence_type": record.evidence_type,
+                                "error": record.error,
+                            }
+                            for record in item.geoip
+                        ]
+                    ),
+                    "",
+                    "#### Provider Conflicts",
+                    "",
+                    _dump([record.model_dump(mode="json") for record in item.provider_conflicts]),
+                    "",
+                ]
+            )
     lines.extend(["", "## Routing", ""])
     lines.append(
         _dump(report.routing_policy.model_dump(mode="json") if report.routing_policy else {})
@@ -158,6 +221,9 @@ def render_json(report: InspectReport) -> dict[str, Any]:
         "configurations": [config.model_dump(mode="json") for config in report.configurations],
         "dns_policy": report.dns_policy.model_dump(mode="json") if report.dns_policy else {},
         "dns_enrichment": [item.model_dump(mode="json") for item in report.dns_enrichment],
+        "endpoint_infrastructure": [
+            item.model_dump(mode="json") for item in report.endpoint_infrastructure
+        ],
         "routing_policy": report.routing_policy.model_dump(mode="json")
         if report.routing_policy
         else {},

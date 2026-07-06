@@ -16,6 +16,7 @@ from xray_subscription_analyzer.artifacts import collect_source_artifacts
 from xray_subscription_analyzer.batch import inspect_batch, write_aggregate_report
 from xray_subscription_analyzer.config import AppConfig
 from xray_subscription_analyzer.enrichers.dns import inspect_hosts_dns
+from xray_subscription_analyzer.enrichers.network import inspect_ip_network
 from xray_subscription_analyzer.errors import ExitCode, XsaError
 from xray_subscription_analyzer.exporters.client_config import build_client_configs
 from xray_subscription_analyzer.exporters.raw import (
@@ -43,12 +44,14 @@ profile_app = typer.Typer(help="Manage request profiles.", no_args_is_help=True)
 cache_app = typer.Typer(help="Inspect and clear local caches.", no_args_is_help=True)
 source_app = typer.Typer(help="Manage workspace subscription sources.", no_args_is_help=True)
 dns_app = typer.Typer(help="Inspect DNS data.", no_args_is_help=True)
+ip_app = typer.Typer(help="Inspect endpoint infrastructure.", no_args_is_help=True)
 raw_app = typer.Typer(help="Export protected source artifacts.", no_args_is_help=True)
 config_app = typer.Typer(help="Build generated Xray client configs.", no_args_is_help=True)
 app.add_typer(profile_app, name="profile")
 app.add_typer(cache_app, name="cache")
 app.add_typer(source_app, name="source")
 app.add_typer(dns_app, name="dns")
+app.add_typer(ip_app, name="ip")
 app.add_typer(raw_app, name="raw")
 app.add_typer(config_app, name="config")
 console = Console()
@@ -133,6 +136,9 @@ def inspect(
     enrich_dns: Annotated[
         bool, typer.Option("--enrich-dns", help="Collect optional DNS enrichment.")
     ] = False,
+    enrich_network: Annotated[
+        bool, typer.Option("--enrich-network", help="Collect optional RDAP/ASN/GeoIP enrichment.")
+    ] = False,
     dns_resolver: Annotated[
         list[str] | None,
         typer.Option("--dns-resolver", help="DNS resolver: system or resolver IP."),
@@ -173,6 +179,9 @@ def inspect(
     if offline and any(value.startswith(("http://", "https://")) for value in all_inputs):
         console.print("[red]--offline cannot fetch URL inputs.[/red]")
         raise typer.Exit(ExitCode.USAGE)
+    if full:
+        enrich_dns = True
+        enrich_network = True
     if len(all_inputs) > 1 or input_file or stdin or aggregate_report:
         raise typer.Exit(
             _run_batch_inspect(
@@ -192,6 +201,7 @@ def inspect(
                 no_cache=no_cache,
                 refresh_cache=refresh_cache,
                 allow_stale_cache=allow_stale_cache,
+                enrich_network=enrich_network,
             )
         )
     input_value = all_inputs[0]
@@ -213,6 +223,7 @@ def inspect(
                 no_cache=no_cache,
                 refresh_cache=refresh_cache,
                 allow_stale_cache=allow_stale_cache,
+                enrich_network=enrich_network,
             )
         )
     except XsaError as exc:
@@ -284,6 +295,7 @@ def _run_batch_inspect(
     no_cache: bool,
     refresh_cache: bool,
     allow_stale_cache: bool,
+    enrich_network: bool,
 ) -> int:
     if (
         enrich_dns
@@ -292,9 +304,10 @@ def _run_batch_inspect(
         or no_cache
         or refresh_cache
         or allow_stale_cache
+        or enrich_network
     ):
         console.print(
-            "[yellow]DNS enrichment is applied to single-input inspect in this phase.[/yellow]"
+            "[yellow]Passive enrichment is applied to single-input inspect in this phase.[/yellow]"
         )
     try:
         results = asyncio.run(
@@ -670,6 +683,38 @@ def dns_inspect(
         allow_stale_cache=allow_stale_cache,
         negative_ttl_seconds=config.cache.dns_negative_ttl_seconds,
     )[0]
+    console.print_json(data=result.model_dump(mode="json"))
+
+
+@ip_app.command("inspect")
+def ip_inspect(
+    ip: str,
+    no_cache: Annotated[bool, typer.Option("--no-cache", help="Disable enrichment cache.")] = False,
+    refresh_cache: Annotated[
+        bool, typer.Option("--refresh-cache", help="Refresh enrichment cache entries.")
+    ] = False,
+    allow_stale_cache: Annotated[
+        bool,
+        typer.Option("--allow-stale-cache", help="Use stale cache entries when available."),
+    ] = False,
+) -> None:
+    """Inspect passive infrastructure data for a public IP."""
+
+    config = AppConfig()
+    try:
+        result = asyncio.run(
+            inspect_ip_network(
+                ip,
+                config=config,
+                cache=None if no_cache else EnrichmentCache(config.cache.path),
+                no_cache=no_cache,
+                refresh_cache=refresh_cache,
+                allow_stale_cache=allow_stale_cache,
+            )
+        )
+    except XsaError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(exc.exit_code) from exc
     console.print_json(data=result.model_dump(mode="json"))
 
 

@@ -16,6 +16,7 @@ from xray_subscription_analyzer.config import AppConfig
 from xray_subscription_analyzer.decoders.base64 import maybe_decode_base64
 from xray_subscription_analyzer.detectors.formats import detect_payload
 from xray_subscription_analyzer.enrichers.dns import enrich_report_dns
+from xray_subscription_analyzer.enrichers.network import enrich_report_network
 from xray_subscription_analyzer.errors import FieldPreservationError, ParsingError
 from xray_subscription_analyzer.exporters.reports import write_report
 from xray_subscription_analyzer.fetchers.http import fetch_url
@@ -52,6 +53,7 @@ async def inspect_input(
     no_cache: bool = False,
     refresh_cache: bool = False,
     allow_stale_cache: bool = False,
+    enrich_network: bool = False,
 ) -> InspectReport:
     """Run the inspect pipeline and write one report."""
 
@@ -114,6 +116,16 @@ async def inspect_input(
             refresh_cache=refresh_cache,
             allow_stale_cache=allow_stale_cache,
             negative_ttl_seconds=config.cache.dns_negative_ttl_seconds,
+        )
+    if enrich_network:
+        cache = None if no_cache else EnrichmentCache(config.cache.path)
+        report.endpoint_infrastructure = await enrich_report_network(
+            report,
+            config=config,
+            cache=cache,
+            no_cache=no_cache,
+            refresh_cache=refresh_cache,
+            allow_stale_cache=allow_stale_cache,
         )
     write_report(report, output=output, output_format=output_format)
     if strict_preservation and has_dropped_fields(report.field_diagnostics):

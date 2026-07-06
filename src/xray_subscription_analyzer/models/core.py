@@ -276,6 +276,103 @@ class DnsEnrichment(BaseModel):
     cname_chain: list[str] = Field(default_factory=list)
 
 
+class RegistryResult(BaseModel):
+    """RDAP/registry result with personal contact details excluded."""
+
+    query: str
+    provider: str
+    evidence_type: EvidenceType = EvidenceType.REGISTRY
+    retrieved_at: datetime
+    ip: str | None = None
+    domain: str | None = None
+    network_start: str | None = None
+    network_end: str | None = None
+    cidr: str | None = None
+    network_handle: str | None = None
+    network_name: str | None = None
+    network_type: str | None = None
+    status: list[str] = Field(default_factory=list)
+    rir: str | None = None
+    registration_country: str | None = None
+    organization: str | None = None
+    parent_network: str | None = None
+    registration_date: str | None = None
+    last_changed_date: str | None = None
+    remarks: list[str] = Field(default_factory=list)
+    abuse_contact_organization: str | None = None
+    source_url_identifier: str | None = None
+    raw_response_sha256: str | None = None
+    error: str | None = None
+
+
+class AsnResult(BaseModel):
+    """ASN, BGP, ISP, and network-operator enrichment result."""
+
+    ip: str
+    asn: int | None = None
+    as_name: str | None = None
+    organization: str | None = None
+    announced_prefix: str | None = None
+    rir: str | None = None
+    registration_country: str | None = None
+    reverse_dns: str | None = None
+    isp: str | None = None
+    hosting_provider: str | None = None
+    network_operator: str | None = None
+    possible_hosting: bool | None = None
+    possible_mobile: bool | None = None
+    possible_residential: bool | None = None
+    possible_anycast: bool | None = None
+    provider: str
+    retrieved_at: datetime
+    confidence: Literal["high", "medium", "low"] = "low"
+    evidence: list[str] = Field(default_factory=list)
+    error: str | None = None
+
+
+class GeoIpResult(BaseModel):
+    """Approximate IP geolocation result."""
+
+    ip: str
+    country: str | None = None
+    country_code: str | None = None
+    region: str | None = None
+    city: str | None = None
+    postal_code: str | None = None
+    timezone: str | None = None
+    latitude: float | None = None
+    longitude: float | None = None
+    accuracy_radius_km: float | None = None
+    provider: str
+    database_version: str | None = None
+    retrieved_at: datetime
+    confidence: Literal["high", "medium", "low"] = "low"
+    evidence_type: EvidenceType = EvidenceType.GEOLOCATION
+    error: str | None = None
+
+
+class ProviderConflict(BaseModel):
+    """A preserved disagreement between passive enrichment providers."""
+
+    field: str
+    values: dict[str, Any] = Field(default_factory=dict)
+    evidence_type: EvidenceType = EvidenceType.HEURISTIC
+    description: str
+
+
+class EndpointInfrastructure(BaseModel):
+    """Passive infrastructure enrichment for one endpoint IP."""
+
+    endpoint: str
+    ip: str
+    address_resolution: list[DnsRecordSet] = Field(default_factory=list)
+    reverse_dns: list[DnsRecordSet] = Field(default_factory=list)
+    registry: list[RegistryResult] = Field(default_factory=list)
+    asn: list[AsnResult] = Field(default_factory=list)
+    geoip: list[GeoIpResult] = Field(default_factory=list)
+    provider_conflicts: list[ProviderConflict] = Field(default_factory=list)
+
+
 class RoutingRule(BaseModel):
     """Source-faithful routing rule with stable order."""
 
@@ -363,6 +460,7 @@ class InspectReport(BaseModel):
     routing_policy: RoutingPolicy | None = None
     balancers: list[Balancer] = Field(default_factory=list)
     dns_enrichment: list[DnsEnrichment] = Field(default_factory=list)
+    endpoint_infrastructure: list[EndpointInfrastructure] = Field(default_factory=list)
     findings: list[AnalysisFinding] = Field(default_factory=list)
     unknown_fields: list[UnknownField] = Field(default_factory=list)
     field_diagnostics: list[FieldPreservationRecord] = Field(default_factory=list)
