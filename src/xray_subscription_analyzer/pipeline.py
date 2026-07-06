@@ -15,6 +15,7 @@ from xray_subscription_analyzer.analyzers.routing import analyze_routing
 from xray_subscription_analyzer.config import AppConfig
 from xray_subscription_analyzer.decoders.base64 import maybe_decode_base64
 from xray_subscription_analyzer.detectors.formats import detect_payload
+from xray_subscription_analyzer.enrichers.dns import enrich_report_dns
 from xray_subscription_analyzer.errors import FieldPreservationError, ParsingError
 from xray_subscription_analyzer.exporters.reports import write_report
 from xray_subscription_analyzer.fetchers.http import fetch_url
@@ -44,6 +45,9 @@ async def inspect_input(
     user_agent: str | None = None,
     debug_fields: bool = False,
     strict_preservation: bool = False,
+    enrich_dns: bool = False,
+    dns_resolvers: list[str] | None = None,
+    compare_dns_resolvers: bool = False,
 ) -> InspectReport:
     """Run the inspect pipeline and write one report."""
 
@@ -94,6 +98,13 @@ async def inspect_input(
             report=report,
         )
         report.field_coverage_summary = summarize_preservation(report.field_diagnostics)
+    if enrich_dns:
+        report.dns_enrichment = enrich_report_dns(
+            report,
+            resolver_specs=dns_resolvers or [],
+            compare_resolvers=compare_dns_resolvers,
+            timeout=config.limits.request_timeout_seconds,
+        )
     write_report(report, output=output, output_format=output_format)
     if strict_preservation and has_dropped_fields(report.field_diagnostics):
         raise FieldPreservationError("Strict preservation failed: dropped fields were detected.")

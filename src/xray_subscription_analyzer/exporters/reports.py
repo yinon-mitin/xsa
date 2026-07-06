@@ -67,6 +67,9 @@ def render_markdown(report: InspectReport) -> str:
         lines.extend(_configuration_markdown(index, configuration))
     lines.extend(["", "## DNS", ""])
     lines.append(_dump(report.dns_policy.model_dump(mode="json") if report.dns_policy else {}))
+    if report.dns_enrichment:
+        lines.extend(["", "### DNS Enrichment", ""])
+        lines.append(_dump([item.model_dump(mode="json") for item in report.dns_enrichment]))
     lines.extend(["", "## Routing", ""])
     lines.append(
         _dump(report.routing_policy.model_dump(mode="json") if report.routing_policy else {})
@@ -154,6 +157,7 @@ def render_json(report: InspectReport) -> dict[str, Any]:
         },
         "configurations": [config.model_dump(mode="json") for config in report.configurations],
         "dns_policy": report.dns_policy.model_dump(mode="json") if report.dns_policy else {},
+        "dns_enrichment": [item.model_dump(mode="json") for item in report.dns_enrichment],
         "routing_policy": report.routing_policy.model_dump(mode="json")
         if report.routing_policy
         else {},

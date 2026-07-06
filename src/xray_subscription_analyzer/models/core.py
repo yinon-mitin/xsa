@@ -254,6 +254,27 @@ class DnsPolicy(BaseModel):
     unknown_fields: list[UnknownField] = Field(default_factory=list)
 
 
+class DnsRecordSet(BaseModel):
+    """One structured DNS query result."""
+
+    hostname: str
+    record_type: str
+    resolver: str
+    answers: list[str] = Field(default_factory=list)
+    ttl: int | None = None
+    response_code: str | None = None
+    query_duration_ms: float | None = None
+    error: str | None = None
+
+
+class DnsEnrichment(BaseModel):
+    """DNS enrichment records for one hostname."""
+
+    hostname: str
+    records: list[DnsRecordSet] = Field(default_factory=list)
+    cname_chain: list[str] = Field(default_factory=list)
+
+
 class RoutingRule(BaseModel):
     """Source-faithful routing rule with stable order."""
 
@@ -340,6 +361,7 @@ class InspectReport(BaseModel):
     dns_policy: DnsPolicy | None = None
     routing_policy: RoutingPolicy | None = None
     balancers: list[Balancer] = Field(default_factory=list)
+    dns_enrichment: list[DnsEnrichment] = Field(default_factory=list)
     findings: list[AnalysisFinding] = Field(default_factory=list)
     unknown_fields: list[UnknownField] = Field(default_factory=list)
     field_diagnostics: list[FieldPreservationRecord] = Field(default_factory=list)

@@ -15,6 +15,7 @@ from xray_subscription_analyzer import __version__
 from xray_subscription_analyzer.artifacts import collect_source_artifacts
 from xray_subscription_analyzer.batch import inspect_batch, write_aggregate_report
 from xray_subscription_analyzer.config import AppConfig
+from xray_subscription_analyzer.enrichers.dns import inspect_hosts_dns
 from xray_subscription_analyzer.errors import ExitCode, XsaError
 from xray_subscription_analyzer.exporters.client_config import build_client_configs
 from xray_subscription_analyzer.exporters.raw import (
@@ -128,6 +129,16 @@ def inspect(
         bool, typer.Option("--yes", help="Acknowledge sensitive raw/config export warnings.")
     ] = False,
     force: Annotated[bool, typer.Option(help="Overwrite raw/config export output files.")] = False,
+    enrich_dns: Annotated[
+        bool, typer.Option("--enrich-dns", help="Collect optional DNS enrichment.")
+    ] = False,
+    dns_resolver: Annotated[
+        list[str] | None,
+        typer.Option("--dns-resolver", help="DNS resolver: system or resolver IP."),
+    ] = None,
+    compare_dns_resolvers: Annotated[
+        bool, typer.Option(help="Compare system, 1.1.1.1, 8.8.8.8, and 9.9.9.9.")
+    ] = False,
 ) -> None:
     """Create one isolated report from one input."""
 
@@ -166,6 +177,9 @@ def inspect(
                 user_agent=user_agent,
                 debug_fields=debug_fields,
                 strict_preservation=strict_preservation,
+                enrich_dns=enrich_dns,
+                dns_resolvers=dns_resolver or [],
+                compare_dns_resolvers=compare_dns_resolvers,
             )
         )
     input_value = all_inputs[0]
@@ -181,6 +195,9 @@ def inspect(
                 user_agent=user_agent,
                 debug_fields=debug_fields,
                 strict_preservation=strict_preservation,
+                enrich_dns=enrich_dns,
+                dns_resolvers=dns_resolver or [],
+                compare_dns_resolvers=compare_dns_resolvers,
             )
         )
     except XsaError as exc:
@@ -246,7 +263,14 @@ def _run_batch_inspect(
     user_agent: str | None,
     debug_fields: bool,
     strict_preservation: bool,
+    enrich_dns: bool,
+    dns_resolvers: list[str],
+    compare_dns_resolvers: bool,
 ) -> int:
+    if enrich_dns or dns_resolvers or compare_dns_resolvers:
+        console.print(
+            "[yellow]DNS enrichment is applied to single-input inspect in this phase.[/yellow]"
+        )
     try:
         results = asyncio.run(
             inspect_batch(
@@ -588,10 +612,23 @@ def decrypt(value: str, show: bool = False) -> None:
 
 
 @dns_app.command("inspect")
-def dns_inspect(host: str) -> None:
+def dns_inspect(
+    host: str,
+    dns_resolver: Annotated[
+        list[str] | None,
+        typer.Option("--dns-resolver", help="DNS resolver: system or resolver IP."),
+    ] = None,
+    compare_dns_resolvers: Annotated[
+        bool, typer.Option(help="Compare system, 1.1.1.1, 8.8.8.8, and 9.9.9.9.")
+    ] = False,
+) -> None:
     """Inspect DNS records for a host."""
 
-    console.print(f"DNS enrichment is planned for Phase 8: {host}")
+    resolvers = dns_resolver or []
+    if compare_dns_resolvers and not resolvers:
+        resolvers = ["system", "1.1.1.1", "8.8.8.8", "9.9.9.9"]
+    result = inspect_hosts_dns([host], resolver_specs=resolvers or ["system"])[0]
+    console.print_json(data=result.model_dump(mode="json"))
 
 
 @app.command()
