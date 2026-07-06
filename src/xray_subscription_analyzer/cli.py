@@ -12,9 +12,17 @@ from rich.console import Console
 from rich.table import Table
 
 from xray_subscription_analyzer import __version__
+from xray_subscription_analyzer.artifacts import collect_source_artifacts
 from xray_subscription_analyzer.batch import inspect_batch, write_aggregate_report
 from xray_subscription_analyzer.config import AppConfig
 from xray_subscription_analyzer.errors import ExitCode, XsaError
+from xray_subscription_analyzer.exporters.client_config import build_client_configs
+from xray_subscription_analyzer.exporters.raw import (
+    RawExportMode,
+    RawExportResult,
+    export_source_artifacts,
+    inspect_permissions,
+)
 from xray_subscription_analyzer.logging import configure_logging, redact_value
 from xray_subscription_analyzer.pipeline import inspect_input
 from xray_subscription_analyzer.request_profiles import (
@@ -33,10 +41,14 @@ profile_app = typer.Typer(help="Manage request profiles.", no_args_is_help=True)
 cache_app = typer.Typer(help="Inspect and clear local caches.", no_args_is_help=True)
 source_app = typer.Typer(help="Manage workspace subscription sources.", no_args_is_help=True)
 dns_app = typer.Typer(help="Inspect DNS data.", no_args_is_help=True)
+raw_app = typer.Typer(help="Export protected source artifacts.", no_args_is_help=True)
+config_app = typer.Typer(help="Build generated Xray client configs.", no_args_is_help=True)
 app.add_typer(profile_app, name="profile")
 app.add_typer(cache_app, name="cache")
 app.add_typer(source_app, name="source")
 app.add_typer(dns_app, name="dns")
+app.add_typer(raw_app, name="raw")
+app.add_typer(config_app, name="config")
 console = Console()
 
 
@@ -103,6 +115,19 @@ def inspect(
     strict_preservation: Annotated[
         bool, typer.Option(help="Fail if field-preservation diagnostics find dropped fields.")
     ] = False,
+    export_raw: Annotated[
+        bool, typer.Option(help="Export raw subscription response beside the report.")
+    ] = False,
+    export_original_outbounds: Annotated[
+        bool, typer.Option(help="Export original outbound JSON beside the report.")
+    ] = False,
+    export_reconstructed_outbounds: Annotated[
+        bool, typer.Option(help="Export reconstructed outbound JSON beside the report.")
+    ] = False,
+    yes: Annotated[
+        bool, typer.Option("--yes", help="Acknowledge sensitive raw/config export warnings.")
+    ] = False,
+    force: Annotated[bool, typer.Option(help="Overwrite raw/config export output files.")] = False,
 ) -> None:
     """Create one isolated report from one input."""
 
@@ -116,6 +141,11 @@ def inspect(
     if output_format not in {"markdown", "json"}:
         console.print("[red]Only markdown and json reports are implemented in this phase.[/red]")
         raise typer.Exit(ExitCode.USAGE)
+    if (
+        export_raw or export_original_outbounds or export_reconstructed_outbounds
+    ) and not include_sensitive:
+        console.print("[red]Raw export options require --include-sensitive.[/red]")
+        raise typer.Exit(ExitCode.SECURITY)
     all_inputs = _collect_inspect_inputs(input_values or [], input_file=input_file, stdin=stdin)
     if not all_inputs:
         console.print("[red]No input supplied.[/red]")
@@ -160,6 +190,26 @@ def inspect(
         console.print("[yellow]WARNING: Sensitive report output was requested.[/yellow]")
     if debug_fields:
         console.print(f"Field diagnostics: {len(report.field_diagnostics)} records")
+    if export_raw or export_original_outbounds or export_reconstructed_outbounds:
+        modes: list[RawExportMode] = []
+        if export_raw:
+            modes.append(RawExportMode.RESPONSE)
+        if export_original_outbounds:
+            modes.append(RawExportMode.ORIGINAL_OUTBOUNDS)
+        if export_reconstructed_outbounds:
+            modes.append(RawExportMode.RECONSTRUCTED_OUTBOUNDS)
+        for mode in modes:
+            raw_dir = target.parent / f"{target.stem}-{mode.value}"
+            _run_one_raw_export(
+                input_value,
+                mode=mode,
+                output_dir=raw_dir,
+                profile=profile,
+                user_agent=user_agent,
+                include_sensitive=include_sensitive,
+                yes=yes,
+                force=force,
+            )
     console.print(f"Input: {redact_value(input_value)}")
     console.print(f"Parsed configurations: {len(report.configurations)}")
     console.print(f"Report written: {target}")
@@ -235,6 +285,182 @@ def _run_batch_inspect(
         console.print(f"Aggregate report written: {aggregate_path}")
     console.print(f"Batch complete: {len(results) - len(failed)} ok, {len(failed)} failed")
     return int(ExitCode.SOURCE if failed else ExitCode.OK)
+
+
+@raw_app.command("export")
+def raw_export(
+    input_values: Annotated[
+        list[str] | None,
+        typer.Argument(help="Authorized URLs, file paths, payloads, or links."),
+    ] = None,
+    mode: Annotated[RawExportMode, typer.Option(help="Raw export mode.")] = RawExportMode.ALL,
+    profile: Annotated[str, typer.Option(help="Request profile name.")] = "generic",
+    output_dir: Annotated[Path, typer.Option(help="Raw export output directory.")] = Path(
+        "xsa-raw-export"
+    ),
+    input_file: Annotated[
+        Path | None,
+        typer.Option(help="Read one input per non-empty line from this file."),
+    ] = None,
+    stdin: Annotated[
+        bool, typer.Option("--stdin", help="Read one input per line from stdin.")
+    ] = False,
+    include_sensitive: Annotated[
+        bool,
+        typer.Option(help="Acknowledge that raw exports include credentials."),
+    ] = False,
+    yes: Annotated[
+        bool, typer.Option("--yes", help="Proceed noninteractively after warning.")
+    ] = False,
+    force: Annotated[bool, typer.Option(help="Overwrite existing export files.")] = False,
+    user_agent: Annotated[str | None, typer.Option(help="Override request User-Agent.")] = None,
+    stdout: Annotated[
+        bool,
+        typer.Option("--stdout", help="Write a single raw response to stdout."),
+    ] = False,
+    verbose: Annotated[bool, typer.Option(help="Increase console logging verbosity.")] = False,
+) -> None:
+    """Export sensitive raw source artifacts."""
+
+    configure_logging(verbose=verbose)
+    values = _collect_inspect_inputs(input_values or [], input_file=input_file, stdin=stdin)
+    if not values:
+        console.print("[red]No input supplied.[/red]")
+        raise typer.Exit(ExitCode.USAGE)
+    if stdout and (len(values) != 1 or mode != RawExportMode.RESPONSE):
+        console.print("[red]--stdout is only supported for one input with --mode response.[/red]")
+        raise typer.Exit(ExitCode.USAGE)
+    if stdout:
+        if not include_sensitive or not yes:
+            console.print("[red]--stdout raw export requires --include-sensitive and --yes.[/red]")
+            raise typer.Exit(ExitCode.SECURITY)
+        artifacts = asyncio.run(
+            collect_source_artifacts(
+                values[0],
+                profile_name=profile,
+                config=AppConfig(),
+                user_agent=user_agent,
+            )
+        )
+        sys.stdout.buffer.write(artifacts.payload)
+        raise typer.Exit(ExitCode.OK)
+
+    failures = 0
+    for index, value in enumerate(values, start=1):
+        target_dir = output_dir if len(values) == 1 else output_dir / f"source-{index:03d}"
+        try:
+            result = _run_one_raw_export(
+                value,
+                mode=mode,
+                output_dir=target_dir,
+                profile=profile,
+                user_agent=user_agent,
+                include_sensitive=include_sensitive,
+                yes=yes,
+                force=force,
+            )
+        except XsaError as exc:
+            failures += 1
+            console.print(f"Source {index}: {redact_value(value)} -> [red]failed[/red]: {exc}")
+            continue
+        for warning in result.warnings:
+            console.print(f"[yellow]Warning:[/yellow] {warning}")
+        console.print(f"Source {index}: {redact_value(value)} -> raw export {result.output_dir}")
+    raise typer.Exit(ExitCode.SOURCE if failures else ExitCode.OK)
+
+
+@raw_app.command("inspect-permissions")
+def raw_inspect_permissions(path: Path) -> None:
+    """Validate raw export file and directory permissions."""
+
+    result = inspect_permissions(path)
+    console.print_json(data=result)
+    raise typer.Exit(ExitCode.OK if result["ok"] else ExitCode.SECURITY)
+
+
+@config_app.command("build")
+def config_build(
+    input_value: Annotated[str, typer.Argument(help="Authorized URL, file, payload, or link.")],
+    profile: Annotated[str, typer.Option(help="Request profile name.")] = "generic",
+    per_server: Annotated[
+        bool, typer.Option("--per-server", help="Write one config per server.")
+    ] = False,
+    combined: Annotated[
+        bool, typer.Option("--combined", help="Write one combined config.")
+    ] = False,
+    output_dir: Annotated[Path | None, typer.Option(help="Output directory.")] = None,
+    output: Annotated[Path | None, typer.Option(help="Combined config output path.")] = None,
+    include_sensitive: Annotated[
+        bool,
+        typer.Option(help="Acknowledge generated configs include credentials."),
+    ] = False,
+    yes: Annotated[
+        bool, typer.Option("--yes", help="Proceed noninteractively after warning.")
+    ] = False,
+    force: Annotated[bool, typer.Option(help="Overwrite existing generated configs.")] = False,
+    user_agent: Annotated[str | None, typer.Option(help="Override request User-Agent.")] = None,
+) -> None:
+    """Build generated Xray client configurations."""
+
+    try:
+        artifacts = asyncio.run(
+            collect_source_artifacts(
+                input_value,
+                profile_name=profile,
+                config=AppConfig(),
+                user_agent=user_agent,
+            )
+        )
+        result = build_client_configs(
+            artifacts,
+            include_sensitive=include_sensitive,
+            yes=yes,
+            per_server=per_server,
+            combined=combined,
+            output_dir=output_dir,
+            output=output,
+            force=force,
+            config=AppConfig(),
+        )
+    except XsaError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(exc.exit_code) from exc
+    console.print(f"Generated client configs: {len(result.output_paths)}")
+    console.print(f"Manifest written: {result.manifest_path}")
+
+
+def _run_one_raw_export(
+    input_value: str,
+    *,
+    mode: RawExportMode,
+    output_dir: Path,
+    profile: str,
+    user_agent: str | None,
+    include_sensitive: bool,
+    yes: bool,
+    force: bool,
+) -> RawExportResult:
+    artifacts = asyncio.run(
+        collect_source_artifacts(
+            input_value,
+            profile_name=profile,
+            config=AppConfig(),
+            user_agent=user_agent,
+        )
+    )
+    console.print(
+        "[yellow]WARNING:[/yellow] raw exports may contain subscription credentials. "
+        "Do not publish or commit them."
+    )
+    return export_source_artifacts(
+        artifacts,
+        mode=mode,
+        output_dir=output_dir,
+        include_sensitive=include_sensitive,
+        yes=yes,
+        force=force,
+        config=AppConfig(),
+    )
 
 
 @app.command()

@@ -63,6 +63,12 @@ class StorageError(XsaError):
     exit_code = ExitCode.STORAGE
 
 
+class SensitiveExportError(XsaError):
+    """Raised when an explicit sensitive export safeguard is not satisfied."""
+
+    exit_code = ExitCode.SECURITY
+
+
 class FieldPreservationError(XsaError):
     """Raised when strict field preservation diagnostics find dropped fields."""
 

@@ -76,6 +76,28 @@ class PreservationStatus(StrEnum):
     DROPPED = "dropped"
 
 
+class SourceArtifactKind(StrEnum):
+    """Protected source-artifact categories used before report redaction."""
+
+    RAW_RESPONSE = "raw_response"
+    SOURCE_ITEM = "source_item"
+    ORIGINAL_OUTBOUND = "original_outbound"
+    RECONSTRUCTED_OUTBOUND = "reconstructed_outbound"
+    ORIGINAL_CLIENT_CONFIG = "original_client_config"
+    GENERATED_CLIENT_CONFIG = "generated_client_config"
+
+
+class ExportFidelity(StrEnum):
+    """How faithfully an exported artifact represents the source."""
+
+    BYTE_EXACT_ORIGINAL = "byte_exact_original"
+    SEMANTIC_ORIGINAL = "semantic_original"
+    SOURCE_ITEM_ORIGINAL = "source_item_original"
+    RECONSTRUCTED = "reconstructed"
+    GENERATED = "generated"
+    UNAVAILABLE = "unavailable"
+
+
 class FieldPreservationRecord(BaseModel):
     """End-to-end field-preservation mapping."""
 

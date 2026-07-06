@@ -14,3 +14,29 @@ Do not publish or commit this file.
 Logs always redact subscription URLs, token-like query values, UUIDs, passwords,
 authorization headers, cookies, decrypted Happ values, raw payloads, and full
 credential-bearing proxy links.
+
+## Sensitive raw exports
+
+Raw exports intentionally bypass report redaction and are disabled by default.
+They require `--include-sensitive` plus explicit confirmation through `--yes`
+for noninteractive use. Export directories are created with mode `0700`; files
+are created with mode `0600`; existing outputs are not overwritten unless
+`--force` is supplied.
+
+The project keeps these representations distinct:
+
+- Raw subscription response: the response body before parsing. For local files
+  and inline payloads this is byte-exact; for HTTP responses it is the bounded
+  response body as delivered to the application after HTTP client decoding.
+- Original source item: the exact item extracted from the decoded subscription,
+  such as a share link or JSON item, where the source format permits it.
+- Original outbound JSON: an outbound object supplied by an Xray JSON response.
+  This is never claimed for share links.
+- Reconstructed outbound JSON: a best-effort Xray outbound generated from a
+  compact share link. It is labelled `reconstructed`, not raw or original.
+- Generated client configuration: a validation/use-oriented Xray client config
+  built from available data plus documented local defaults.
+
+Raw exports must not be committed, published, added to workspace history, or
+used as report-safe data. The normal report path remains redacted even when
+raw export commands are available.

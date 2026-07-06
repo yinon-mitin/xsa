@@ -17,10 +17,24 @@ class Limits(BaseModel):
     redirect_limit: int = Field(default=5, ge=0, le=20)
 
 
+class RawExportConfig(BaseModel):
+    """Secure defaults for credential-bearing raw exports."""
+
+    enabled: bool = False
+    default_output_dir: Path | None = None
+    require_confirmation: bool = True
+    file_mode: str = "0600"
+    directory_mode: str = "0700"
+    warn_inside_git_repository: bool = True
+    allow_stdout: bool = False
+    allow_workspace_persistence: bool = False
+
+
 class AppConfig(BaseModel):
     """Top-level runtime configuration."""
 
     workspace: Path = Path(".xsa-workspace")
     limits: Limits = Field(default_factory=Limits)
+    raw_exports: RawExportConfig = Field(default_factory=RawExportConfig)
     allow_private_sources: bool = False
     telemetry_enabled: bool = False
