@@ -177,6 +177,7 @@ async def test_pipeline_report_generation_markdown_and_json(tmp_path: Path) -> N
     assert "SANITIZED_PUBLIC_KEY" not in markdown
     assert data["summary"]["configuration_count"] == 3
     assert data["summary"]["transport_types"] == ["grpc", "tcp", "xhttp"]
+    assert "findings" in data
 
 
 @pytest.mark.asyncio

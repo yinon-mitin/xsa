@@ -146,6 +146,7 @@ def render_json(report: InspectReport) -> dict[str, Any]:
         if report.routing_policy
         else {},
         "balancers": [balancer.model_dump(mode="json") for balancer in report.balancers],
+        "findings": [finding.model_dump(mode="json") for finding in report.findings],
         "validation": [],
         "availability": [],
         "unknown_fields": [field.model_dump(mode="json") for field in report.unknown_fields],

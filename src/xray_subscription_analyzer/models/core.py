@@ -134,6 +134,7 @@ class RequestProfile(BaseModel):
     verification_method: str = "documented-default"
     verification_date: str | None = None
     evidence_note: str
+    stale: bool = False
     deprecated: bool = False
     unknown_behavior: list[str] = Field(default_factory=list)
 

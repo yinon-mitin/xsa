@@ -9,6 +9,7 @@ dist/
 build/
 *.egg-info/
 .xsa-workspace/
+.xsa-profiles/
 *.log
 .env
 .DS_Store

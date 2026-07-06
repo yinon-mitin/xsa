@@ -29,7 +29,7 @@ from xray_subscription_analyzer.parsers.xray_json import (
     extract_routing_policy,
     parse_xray_document,
 )
-from xray_subscription_analyzer.request_profiles import get_profile
+from xray_subscription_analyzer.request_profiles import get_profile, profile_warnings
 from xray_subscription_analyzer.sources import classify_input, load_local_payload
 
 
@@ -132,16 +132,17 @@ def _parse_payload(payload: bytes) -> tuple[list[Any], list[Any], Any, Any]:
 
 def _profile_findings(profile_name: str) -> list[AnalysisFinding]:
     profile = get_profile(profile_name)
-    if profile.verification_date:
-        return []
-    if profile.name == "generic":
+    warnings = profile_warnings(profile)
+    if profile.name == "generic" and not profile.stale:
         return []
     return [
         AnalysisFinding(
-            title=f"Request profile '{profile_name}' is unverified",
+            title=f"Request profile '{profile_name}' warning",
             severity="info",
             evidence_type=EvidenceType.HEURISTIC,
-            description="Exact request behavior has not been verified from an authorized capture.",
+            description="; ".join(warnings)
+            or "Request-profile emulation metadata has no warnings.",
             confidence=1.0,
         )
-    ]
+        for _warning in (warnings or ["ok"])
+    ][:1]

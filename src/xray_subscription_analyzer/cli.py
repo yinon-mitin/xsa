@@ -17,7 +17,12 @@ from xray_subscription_analyzer.config import AppConfig
 from xray_subscription_analyzer.errors import ExitCode, XsaError
 from xray_subscription_analyzer.logging import configure_logging, redact_value
 from xray_subscription_analyzer.pipeline import inspect_input
-from xray_subscription_analyzer.request_profiles import get_profile, list_profiles
+from xray_subscription_analyzer.request_profiles import (
+    get_profile,
+    import_profile_capture,
+    list_profiles,
+    profile_warnings,
+)
 
 app = typer.Typer(
     name="xsa",
@@ -278,12 +283,14 @@ def profile_list() -> None:
     table.add_column("Application")
     table.add_column("Revision")
     table.add_column("Verified")
+    table.add_column("Stale")
     for profile in list_profiles():
         table.add_row(
             profile.name,
             profile.application,
             profile.profile_revision,
             profile.verification_date or "unverified",
+            "yes" if profile.stale else "no",
         )
     console.print(table)
 
@@ -298,20 +305,41 @@ def profile_show(profile: str) -> None:
         console.print(f"[red]Unknown request profile:[/red] {profile}")
         raise typer.Exit(ExitCode.USAGE) from None
     console.print_json(data=item.model_dump(mode="json"))
+    for warning in profile_warnings(item):
+        console.print(f"[yellow]Warning:[/yellow] {warning}")
 
 
 @profile_app.command("import")
 def profile_import(capture: Path) -> None:
     """Import an authorized local request capture."""
 
-    console.print(f"Profile import is planned for Phase 2: {capture}")
+    try:
+        profile = import_profile_capture(capture)
+    except (OSError, ValueError) as exc:
+        console.print(f"[red]Profile import failed:[/red] {exc}")
+        raise typer.Exit(ExitCode.USAGE) from exc
+    console.print(f"Imported request profile: {profile.name}")
+    for warning in profile_warnings(profile):
+        console.print(f"[yellow]Warning:[/yellow] {warning}")
 
 
 @profile_app.command("verify")
 def profile_verify(profile: str) -> None:
     """Verify a request profile against a controlled endpoint."""
 
-    console.print(f"Profile verification is planned for Phase 2: {profile}")
+    try:
+        item = get_profile(profile)
+    except KeyError:
+        console.print(f"[red]Unknown request profile:[/red] {profile}")
+        raise typer.Exit(ExitCode.USAGE) from None
+    console.print(f"Profile: {item.name}")
+    console.print("Verification is metadata-based in this phase; no network request was made.")
+    warnings = profile_warnings(item)
+    if warnings:
+        for warning in warnings:
+            console.print(f"[yellow]Warning:[/yellow] {warning}")
+        raise typer.Exit(ExitCode.VALIDATE)
+    console.print("Profile metadata is verified and not stale.")
 
 
 @app.command()
