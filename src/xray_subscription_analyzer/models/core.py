@@ -1,0 +1,298 @@
+"""Canonical data, evidence, and provenance models."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from enum import StrEnum
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class EvidenceType(StrEnum):
+    """Evidence classes used by every important result."""
+
+    OBSERVED = "observed"
+    DERIVED = "derived"
+    MEASURED = "measured"
+    REGISTRY = "registry"
+    GEOLOCATION = "geolocation"
+    HEURISTIC = "heuristic"
+    UNAVAILABLE = "unavailable"
+
+
+class FieldState(StrEnum):
+    """Distinguishes absence from explicit values."""
+
+    ABSENT = "absent"
+    NULL = "null"
+    VALUE = "value"
+
+
+class Provenance(BaseModel):
+    """Where a value came from and how it was handled."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    source: str
+    source_pointer: str | None = None
+    parser: str | None = None
+    provider: str | None = None
+    transformation: str | None = None
+    retrieved_at: datetime | None = None
+    confidence: float = Field(default=1.0, ge=0.0, le=1.0)
+    warnings: list[str] = Field(default_factory=list)
+    error: str | None = None
+
+
+class EvidenceRecord(BaseModel):
+    """A typed value plus evidence and provenance metadata."""
+
+    model_config = ConfigDict(extra="allow")
+
+    value: Any = None
+    evidence_type: EvidenceType
+    provenance: Provenance
+    state: FieldState = FieldState.VALUE
+
+
+class UnknownField(BaseModel):
+    """Source-faithful field that the current schema does not understand."""
+
+    key: str
+    value: Any
+    source_path: str
+    parent_path: str | None = None
+    parser_context: str | None = None
+
+
+class PreservationStatus(StrEnum):
+    """Field-preservation diagnostic statuses."""
+
+    PRESERVED = "preserved"
+    TRANSFORMED = "transformed"
+    REDACTED = "redacted"
+    UNSUPPORTED = "unsupported"
+    DROPPED = "dropped"
+
+
+class FieldPreservationRecord(BaseModel):
+    """End-to-end field-preservation mapping."""
+
+    source_pointer: str
+    parser_field: str | None = None
+    normalized_field: str | None = None
+    report_field: str | None = None
+    status: PreservationStatus
+    note: str | None = None
+
+
+class SourceInput(BaseModel):
+    """A user-supplied source without leaking sensitive source identity."""
+
+    kind: Literal["url", "file", "stdin", "raw", "encrypted_link"]
+    display: str
+    profile: str = "generic"
+    retrieved_at: datetime | None = None
+
+
+class RequestProfile(BaseModel):
+    """Versioned, data-driven request profile metadata."""
+
+    name: str
+    application: str
+    platform: str | None = None
+    application_version: str | None = None
+    profile_revision: str
+    user_agent: str | None = None
+    accept: str | None = None
+    accept_encoding: str | None = None
+    accept_language: str | None = None
+    headers: dict[str, str] = Field(default_factory=dict)
+    http_version_preference: Literal["http1", "http2", "any"] = "any"
+    verification_method: str = "documented-default"
+    verification_date: str | None = None
+    evidence_note: str
+    deprecated: bool = False
+    unknown_behavior: list[str] = Field(default_factory=list)
+
+
+class FetchResult(BaseModel):
+    """Bounded HTTP fetch metadata and payload reference."""
+
+    source: SourceInput
+    status_code: int | None = None
+    duration_ms: float | None = None
+    response_size: int | None = None
+    content_type: str | None = None
+    content_encoding: str | None = None
+    etag: str | None = None
+    last_modified: str | None = None
+    payload_sha256: str | None = None
+    sanitized_redirect_chain: list[str] = Field(default_factory=list)
+
+
+class DetectionResult(BaseModel):
+    """Layered format detection result."""
+
+    detected_type: str
+    confidence: float = Field(ge=0.0, le=1.0)
+    diagnostics: list[str] = Field(default_factory=list)
+
+
+class DecodingStage(BaseModel):
+    """A bounded decoding step applied to the source payload."""
+
+    name: str
+    input_size: int
+    output_size: int
+    diagnostics: list[str] = Field(default_factory=list)
+
+
+class MuxSettings(BaseModel):
+    """First-class MUX settings with explicit empty/false preservation."""
+
+    present: bool
+    enabled: EvidenceRecord | None = None
+    concurrency: EvidenceRecord | None = None
+    xudp_concurrency: EvidenceRecord | None = None
+    xudp_proxy_udp443: EvidenceRecord | None = None
+    source_faithful: dict[str, Any] = Field(default_factory=dict)
+    unknown_fields: list[UnknownField] = Field(default_factory=list)
+
+
+class StreamSettings(BaseModel):
+    """Transport stream settings with known and unknown sections preserved."""
+
+    network: EvidenceRecord | None = None
+    security: EvidenceRecord | None = None
+    reality_settings: dict[str, Any] | None = None
+    tls_settings: dict[str, Any] | None = None
+    sockopt: dict[str, Any] | None = None
+    tcp_settings: dict[str, Any] | None = None
+    grpc_settings: dict[str, Any] | None = None
+    xhttp_settings: dict[str, Any] | None = None
+    ws_settings: dict[str, Any] | None = None
+    network_specific: dict[str, Any] | None = None
+    source_faithful: dict[str, Any] = Field(default_factory=dict)
+    unknown_fields: list[UnknownField] = Field(default_factory=list)
+
+
+class ConnectionSettings(BaseModel):
+    """Common endpoint-facing connection settings."""
+
+    protocol: str
+    address: str | None = None
+    port: int | None = None
+    uuid_present: bool | None = None
+    password_present: bool | None = None
+    encryption: str | None = None
+    flow: str | None = None
+    outbound_tag: str | None = None
+    source_display_name: str | None = None
+
+
+class Endpoint(BaseModel):
+    """Endpoint explicitly extracted from user-provided input."""
+
+    host: str
+    port: int
+    protocol: str
+    evidence: EvidenceRecord
+
+
+class DnsPolicy(BaseModel):
+    """Source-faithful client DNS policy."""
+
+    source_faithful: dict[str, Any] = Field(default_factory=dict)
+    servers: list[Any] = Field(default_factory=list)
+    hosts: dict[str, Any] = Field(default_factory=dict)
+    unknown_fields: list[UnknownField] = Field(default_factory=list)
+
+
+class RoutingRule(BaseModel):
+    """Source-faithful routing rule with stable order."""
+
+    index: int
+    source_faithful: dict[str, Any] = Field(default_factory=dict)
+    outbound_tag: str | None = None
+    balancer_tag: str | None = None
+    action: str = "unknown"
+    unknown_fields: list[UnknownField] = Field(default_factory=list)
+
+
+class Balancer(BaseModel):
+    """Configured routing balancer."""
+
+    tag: str | None = None
+    selector: list[str] = Field(default_factory=list)
+    strategy: dict[str, Any] | str | None = None
+    fallback_tag: str | None = None
+    source_faithful: dict[str, Any] = Field(default_factory=dict)
+    unknown_fields: list[UnknownField] = Field(default_factory=list)
+
+
+class RoutingPolicy(BaseModel):
+    """Source-faithful client routing policy."""
+
+    source_faithful: dict[str, Any] = Field(default_factory=dict)
+    domain_strategy: str | None = None
+    domain_matcher: str | None = None
+    rules: list[RoutingRule] = Field(default_factory=list)
+    balancers: list[Balancer] = Field(default_factory=list)
+    unknown_fields: list[UnknownField] = Field(default_factory=list)
+
+
+class ParsedConfiguration(BaseModel):
+    """Parser output before semantic normalization."""
+
+    parser_name: str
+    source_pointer: str | None = None
+    source_faithful: dict[str, Any] = Field(default_factory=dict)
+    connection: ConnectionSettings | None = None
+    stream_settings: StreamSettings | None = None
+    mux: MuxSettings | None = None
+    unknown_fields: list[UnknownField] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    action: Literal["proxy", "direct", "block", "dns", "internal", "unsupported"] = "proxy"
+
+
+class NormalizedConfiguration(BaseModel):
+    """Canonical configuration used by analysis, storage, and reporting."""
+
+    display_name: str | None = None
+    connection: ConnectionSettings
+    source_faithful: dict[str, Any] = Field(default_factory=dict)
+    stream_settings: StreamSettings | None = None
+    mux: MuxSettings | None = None
+    endpoints: list[Endpoint] = Field(default_factory=list)
+    unknown_fields: list[UnknownField] = Field(default_factory=list)
+    action: Literal["proxy", "direct", "block", "dns", "internal", "unsupported"] = "proxy"
+
+
+class AnalysisFinding(BaseModel):
+    """Static-analysis, validation, enrichment, or measurement finding."""
+
+    title: str
+    severity: Literal["info", "low", "medium", "high"]
+    evidence_type: EvidenceType
+    description: str
+    confidence: float = Field(default=1.0, ge=0.0, le=1.0)
+    source_pointer: str | None = None
+
+
+class InspectReport(BaseModel):
+    """Result of one `xsa inspect` pipeline run."""
+
+    source: SourceInput
+    fetch: FetchResult | None = None
+    detection: DetectionResult
+    decoding_stages: list[DecodingStage] = Field(default_factory=list)
+    configurations: list[NormalizedConfiguration] = Field(default_factory=list)
+    actions: list[ParsedConfiguration] = Field(default_factory=list)
+    dns_policy: DnsPolicy | None = None
+    routing_policy: RoutingPolicy | None = None
+    balancers: list[Balancer] = Field(default_factory=list)
+    findings: list[AnalysisFinding] = Field(default_factory=list)
+    unknown_fields: list[UnknownField] = Field(default_factory=list)
+    field_diagnostics: list[FieldPreservationRecord] = Field(default_factory=list)

@@ -1,0 +1,89 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "xray-subscription-analyzer"
+version = "0.1.0"
+description = "Analyze authorized Xray subscription inputs into preserved, normalized, enriched reports."
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+authors = [{ name = "Copyright Holder Placeholder" }]
+keywords = ["xray", "vpn", "subscription", "network-measurement", "security"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Intended Audience :: System Administrators",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Security",
+  "Topic :: System :: Networking",
+]
+dependencies = [
+  "typer>=0.12",
+  "pydantic>=2.8",
+  "httpx[http2]>=0.27",
+  "dnspython>=2.6",
+  "orjson>=3.10",
+  "rich>=13.7",
+  "structlog>=24.1",
+  "pyyaml>=6.0",
+  "brotli>=1.1",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.2",
+  "pytest-asyncio>=0.23",
+  "pytest-cov>=5.0",
+  "respx>=0.21",
+  "ruff>=0.5",
+  "mypy>=1.10",
+  "pre-commit>=3.7",
+  "types-PyYAML>=6.0",
+]
+export = [
+  "pyarrow>=16.0",
+  "pandas>=2.2",
+]
+
+[project.scripts]
+xsa = "xray_subscription_analyzer.cli:app"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/xray_subscription_analyzer"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S", "SIM", "ANN", "C4", "PT", "RUF"]
+ignore = ["ANN401"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**/*.py" = ["S101"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+mypy_path = "src"
+packages = ["xray_subscription_analyzer"]
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+addopts = "-ra --strict-markers --strict-config"
+testpaths = ["tests"]
+asyncio_mode = "auto"
+pythonpath = ["src"]
+markers = [
+  "live: opt-in tests that fetch the authorized live subscription",
+]

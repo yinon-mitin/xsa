@@ -1,0 +1,13 @@
+profiles:
+  - name: local-controlled-happ
+    application: Happ
+    platform: ios
+    profile_revision: "local-2026-07-06"
+    user_agent: null
+    accept: "*/*"
+    accept_encoding: "gzip, deflate, br"
+    verification_method: local controlled endpoint
+    verification_date: null
+    evidence_note: Replace with authorized local capture details.
+    deprecated: false
+    unknown_behavior: []
