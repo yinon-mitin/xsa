@@ -10,6 +10,7 @@ build/
 *.egg-info/
 .xsa-workspace/
 .xsa-profiles/
+.xsa-cache/
 xsa-raw-export/
 xsa-client-configs/
 xsa-reports/

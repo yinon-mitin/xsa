@@ -32,6 +32,7 @@ from xray_subscription_analyzer.request_profiles import (
     list_profiles,
     profile_warnings,
 )
+from xray_subscription_analyzer.storage.cache import EnrichmentCache
 
 app = typer.Typer(
     name="xsa",
@@ -139,6 +140,14 @@ def inspect(
     compare_dns_resolvers: Annotated[
         bool, typer.Option(help="Compare system, 1.1.1.1, 8.8.8.8, and 9.9.9.9.")
     ] = False,
+    no_cache: Annotated[bool, typer.Option("--no-cache", help="Disable enrichment cache.")] = False,
+    refresh_cache: Annotated[
+        bool, typer.Option("--refresh-cache", help="Refresh enrichment cache entries.")
+    ] = False,
+    allow_stale_cache: Annotated[
+        bool,
+        typer.Option("--allow-stale-cache", help="Use stale cache entries when available."),
+    ] = False,
 ) -> None:
     """Create one isolated report from one input."""
 
@@ -180,6 +189,9 @@ def inspect(
                 enrich_dns=enrich_dns,
                 dns_resolvers=dns_resolver or [],
                 compare_dns_resolvers=compare_dns_resolvers,
+                no_cache=no_cache,
+                refresh_cache=refresh_cache,
+                allow_stale_cache=allow_stale_cache,
             )
         )
     input_value = all_inputs[0]
@@ -198,6 +210,9 @@ def inspect(
                 enrich_dns=enrich_dns,
                 dns_resolvers=dns_resolver or [],
                 compare_dns_resolvers=compare_dns_resolvers,
+                no_cache=no_cache,
+                refresh_cache=refresh_cache,
+                allow_stale_cache=allow_stale_cache,
             )
         )
     except XsaError as exc:
@@ -266,8 +281,18 @@ def _run_batch_inspect(
     enrich_dns: bool,
     dns_resolvers: list[str],
     compare_dns_resolvers: bool,
+    no_cache: bool,
+    refresh_cache: bool,
+    allow_stale_cache: bool,
 ) -> int:
-    if enrich_dns or dns_resolvers or compare_dns_resolvers:
+    if (
+        enrich_dns
+        or dns_resolvers
+        or compare_dns_resolvers
+        or no_cache
+        or refresh_cache
+        or allow_stale_cache
+    ):
         console.print(
             "[yellow]DNS enrichment is applied to single-input inspect in this phase.[/yellow]"
         )
@@ -621,13 +646,30 @@ def dns_inspect(
     compare_dns_resolvers: Annotated[
         bool, typer.Option(help="Compare system, 1.1.1.1, 8.8.8.8, and 9.9.9.9.")
     ] = False,
+    no_cache: Annotated[bool, typer.Option("--no-cache", help="Disable enrichment cache.")] = False,
+    refresh_cache: Annotated[
+        bool, typer.Option("--refresh-cache", help="Refresh enrichment cache entries.")
+    ] = False,
+    allow_stale_cache: Annotated[
+        bool,
+        typer.Option("--allow-stale-cache", help="Use stale cache entries when available."),
+    ] = False,
 ) -> None:
     """Inspect DNS records for a host."""
 
     resolvers = dns_resolver or []
     if compare_dns_resolvers and not resolvers:
         resolvers = ["system", "1.1.1.1", "8.8.8.8", "9.9.9.9"]
-    result = inspect_hosts_dns([host], resolver_specs=resolvers or ["system"])[0]
+    config = AppConfig()
+    result = inspect_hosts_dns(
+        [host],
+        resolver_specs=resolvers or ["system"],
+        cache=None if no_cache else EnrichmentCache(config.cache.path),
+        no_cache=no_cache,
+        refresh_cache=refresh_cache,
+        allow_stale_cache=allow_stale_cache,
+        negative_ttl_seconds=config.cache.dns_negative_ttl_seconds,
+    )[0]
     console.print_json(data=result.model_dump(mode="json"))
 
 
@@ -712,11 +754,28 @@ def source_remove() -> None:
 def cache_status() -> None:
     """Show cache status."""
 
-    console.print("Cache status is planned for Phase 8.")
+    try:
+        console.print_json(data=EnrichmentCache(AppConfig().cache.path).status())
+    except XsaError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(exc.exit_code) from exc
 
 
 @cache_app.command("clear")
-def cache_clear() -> None:
+def cache_clear(
+    provider: Annotated[str | None, typer.Option(help="Clear one provider.")] = None,
+    query_type: Annotated[str | None, typer.Option(help="Clear one query type.")] = None,
+    expired: Annotated[bool, typer.Option("--expired", help="Clear only expired entries.")] = False,
+) -> None:
     """Clear local caches."""
 
-    console.print("Cache clearing is planned for Phase 8.")
+    try:
+        deleted = EnrichmentCache(AppConfig().cache.path).clear(
+            provider=provider,
+            query_type=query_type,
+            expired_only=expired,
+        )
+    except XsaError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(exc.exit_code) from exc
+    console.print(f"Deleted cache entries: {deleted}")

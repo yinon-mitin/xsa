@@ -263,6 +263,7 @@ class DnsRecordSet(BaseModel):
     answers: list[str] = Field(default_factory=list)
     ttl: int | None = None
     response_code: str | None = None
+    status: Literal["success", "no_answer", "error"] = "success"
     query_duration_ms: float | None = None
     error: str | None = None
 

@@ -30,11 +30,22 @@ class RawExportConfig(BaseModel):
     allow_workspace_persistence: bool = False
 
 
+class CacheConfig(BaseModel):
+    """Persistent cache defaults for passive enrichment providers."""
+
+    path: Path = Path(".xsa-cache/index.sqlite3")
+    dns_negative_ttl_seconds: int = Field(default=300, ge=0)
+    rdap_ttl_seconds: int = Field(default=86_400, ge=0)
+    asn_ttl_seconds: int = Field(default=86_400, ge=0)
+    geoip_ttl_seconds: int = Field(default=604_800, ge=0)
+
+
 class AppConfig(BaseModel):
     """Top-level runtime configuration."""
 
     workspace: Path = Path(".xsa-workspace")
     limits: Limits = Field(default_factory=Limits)
     raw_exports: RawExportConfig = Field(default_factory=RawExportConfig)
+    cache: CacheConfig = Field(default_factory=CacheConfig)
     allow_private_sources: bool = False
     telemetry_enabled: bool = False

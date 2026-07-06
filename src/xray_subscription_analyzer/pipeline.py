@@ -33,6 +33,7 @@ from xray_subscription_analyzer.parsers.xray_json import (
 )
 from xray_subscription_analyzer.request_profiles import get_profile, profile_warnings
 from xray_subscription_analyzer.sources import classify_input, load_local_payload
+from xray_subscription_analyzer.storage.cache import EnrichmentCache
 
 
 async def inspect_input(
@@ -48,6 +49,9 @@ async def inspect_input(
     enrich_dns: bool = False,
     dns_resolvers: list[str] | None = None,
     compare_dns_resolvers: bool = False,
+    no_cache: bool = False,
+    refresh_cache: bool = False,
+    allow_stale_cache: bool = False,
 ) -> InspectReport:
     """Run the inspect pipeline and write one report."""
 
@@ -99,11 +103,17 @@ async def inspect_input(
         )
         report.field_coverage_summary = summarize_preservation(report.field_diagnostics)
     if enrich_dns:
+        cache = None if no_cache else EnrichmentCache(config.cache.path)
         report.dns_enrichment = enrich_report_dns(
             report,
             resolver_specs=dns_resolvers or [],
             compare_resolvers=compare_dns_resolvers,
             timeout=config.limits.request_timeout_seconds,
+            cache=cache,
+            no_cache=no_cache,
+            refresh_cache=refresh_cache,
+            allow_stale_cache=allow_stale_cache,
+            negative_ttl_seconds=config.cache.dns_negative_ttl_seconds,
         )
     write_report(report, output=output, output_format=output_format)
     if strict_preservation and has_dropped_fields(report.field_diagnostics):
