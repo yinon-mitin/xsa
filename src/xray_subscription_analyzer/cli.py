@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 from pathlib import Path
 from typing import Annotated
 
@@ -11,6 +12,7 @@ from rich.console import Console
 from rich.table import Table
 
 from xray_subscription_analyzer import __version__
+from xray_subscription_analyzer.batch import inspect_batch, write_aggregate_report
 from xray_subscription_analyzer.config import AppConfig
 from xray_subscription_analyzer.errors import ExitCode, XsaError
 from xray_subscription_analyzer.logging import configure_logging, redact_value
@@ -51,15 +53,31 @@ def main(
 
 @app.command()
 def inspect(
-    input_value: Annotated[
-        str, typer.Argument(help="Authorized URL, file path, payload, or link.")
-    ],
+    input_values: Annotated[
+        list[str] | None,
+        typer.Argument(help="Authorized URLs, file paths, payloads, or links."),
+    ] = None,
     profile: Annotated[str, typer.Option(help="Request profile name.")] = "generic",
     output_format: Annotated[
         str,
         typer.Option("--format", help="Report format: markdown, json, or html."),
     ] = "markdown",
     output: Annotated[Path | None, typer.Option(help="Report output path.")] = None,
+    output_dir: Annotated[Path, typer.Option(help="Batch report output directory.")] = Path(
+        "xsa-reports"
+    ),
+    input_file: Annotated[
+        Path | None,
+        typer.Option(help="Read one input per non-empty line from this file."),
+    ] = None,
+    stdin: Annotated[
+        bool, typer.Option("--stdin", help="Read one input per line from stdin.")
+    ] = False,
+    aggregate_report: Annotated[
+        bool,
+        typer.Option(help="Write an aggregate report for batch inputs."),
+    ] = False,
+    max_concurrency: Annotated[int, typer.Option(help="Maximum concurrent batch inspections.")] = 4,
     full: Annotated[bool, typer.Option(help="Generate a full intelligence report.")] = False,
     offline: Annotated[
         bool, typer.Option(help="Do not perform external network requests.")
@@ -90,13 +108,33 @@ def inspect(
     if profile not in {item.name for item in list_profiles()} and profile != "custom":
         console.print(f"[red]Unknown request profile:[/red] {profile}")
         raise typer.Exit(ExitCode.USAGE)
-    target = output or Path("xsa-report.md")
     if output_format not in {"markdown", "json"}:
         console.print("[red]Only markdown and json reports are implemented in this phase.[/red]")
         raise typer.Exit(ExitCode.USAGE)
-    if offline and input_value.startswith(("http://", "https://")):
+    all_inputs = _collect_inspect_inputs(input_values or [], input_file=input_file, stdin=stdin)
+    if not all_inputs:
+        console.print("[red]No input supplied.[/red]")
+        raise typer.Exit(ExitCode.USAGE)
+    if offline and any(value.startswith(("http://", "https://")) for value in all_inputs):
         console.print("[red]--offline cannot fetch URL inputs.[/red]")
         raise typer.Exit(ExitCode.USAGE)
+    if len(all_inputs) > 1 or input_file or stdin or aggregate_report:
+        raise typer.Exit(
+            _run_batch_inspect(
+                all_inputs,
+                profile=profile,
+                output_format=output_format,
+                output=output,
+                output_dir=output_dir,
+                aggregate_report=aggregate_report,
+                max_concurrency=max_concurrency,
+                user_agent=user_agent,
+                debug_fields=debug_fields,
+                strict_preservation=strict_preservation,
+            )
+        )
+    input_value = all_inputs[0]
+    target = output or Path("xsa-report.md")
     try:
         report = asyncio.run(
             inspect_input(
@@ -121,6 +159,77 @@ def inspect(
     console.print(f"Parsed configurations: {len(report.configurations)}")
     console.print(f"Report written: {target}")
     raise typer.Exit(ExitCode.OK)
+
+
+def _collect_inspect_inputs(
+    arguments: list[str],
+    *,
+    input_file: Path | None,
+    stdin: bool,
+) -> list[str]:
+    values = [value.strip() for value in arguments if value.strip()]
+    if input_file:
+        values.extend(
+            line.strip()
+            for line in input_file.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        )
+    if stdin:
+        values.extend(line.strip() for line in sys.stdin.read().splitlines() if line.strip())
+    return values
+
+
+def _run_batch_inspect(
+    inputs: list[str],
+    *,
+    profile: str,
+    output_format: str,
+    output: Path | None,
+    output_dir: Path,
+    aggregate_report: bool,
+    max_concurrency: int,
+    user_agent: str | None,
+    debug_fields: bool,
+    strict_preservation: bool,
+) -> int:
+    try:
+        results = asyncio.run(
+            inspect_batch(
+                inputs,
+                profile_name=profile,
+                output_dir=output_dir,
+                output_format=output_format,
+                config=AppConfig(),
+                max_concurrency=max(1, max_concurrency),
+                user_agent=user_agent,
+                debug_fields=debug_fields,
+                strict_preservation=strict_preservation,
+            )
+        )
+    except XsaError as exc:
+        console.print(f"[red]{exc}[/red]")
+        return int(exc.exit_code)
+    failed = [item for item in results if item.error]
+    for item in results:
+        status = "failed" if item.error else "ok"
+        duplicate = (
+            f" duplicate-of={item.duplicate_of + 1}" if item.duplicate_of is not None else ""
+        )
+        report_path = item.output_path or "unavailable"
+        console.print(
+            f"Source {item.index + 1}: {item.sanitized_source} -> {status}; "
+            f"report={report_path}{duplicate}"
+        )
+        if item.error:
+            console.print(f"  [red]{item.error}[/red]")
+    if aggregate_report:
+        aggregate_path = output or output_dir / (
+            "aggregate.json" if output_format == "json" else "aggregate.md"
+        )
+        write_aggregate_report(results, output_path=aggregate_path)
+        console.print(f"Aggregate report written: {aggregate_path}")
+    console.print(f"Batch complete: {len(results) - len(failed)} ok, {len(failed)} failed")
+    return int(ExitCode.SOURCE if failed else ExitCode.OK)
 
 
 @app.command()
