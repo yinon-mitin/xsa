@@ -301,6 +301,9 @@ class AnalysisFinding(BaseModel):
     description: str
     confidence: float = Field(default=1.0, ge=0.0, le=1.0)
     source_pointer: str | None = None
+    rule_indices: list[int] = Field(default_factory=list)
+    evidence: list[str] = Field(default_factory=list)
+    recommendation: str | None = None
 
 
 class InspectReport(BaseModel):

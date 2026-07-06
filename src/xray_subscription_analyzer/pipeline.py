@@ -11,6 +11,7 @@ from xray_subscription_analyzer.analyzers.preservation import (
     has_dropped_fields,
     summarize_preservation,
 )
+from xray_subscription_analyzer.analyzers.routing import analyze_routing
 from xray_subscription_analyzer.config import AppConfig
 from xray_subscription_analyzer.decoders.base64 import maybe_decode_base64
 from xray_subscription_analyzer.detectors.formats import detect_payload
@@ -70,7 +71,7 @@ async def inspect_input(
     final_detection = detect_payload(decoded_payload)
     parsed, unknowns, dns_policy, routing_policy = _parse_payload(decoded_payload)
     normalized = normalize_configurations(parsed)
-    findings = _profile_findings(profile_name)
+    findings = _profile_findings(profile_name) + analyze_routing(routing_policy, parsed)
     diagnostics = build_preservation_diagnostics(parsed=parsed, normalized=normalized)
     report = InspectReport(
         source=source,

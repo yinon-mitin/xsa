@@ -71,6 +71,18 @@ def render_markdown(report: InspectReport) -> str:
     lines.append(
         _dump(report.routing_policy.model_dump(mode="json") if report.routing_policy else {})
     )
+    if report.findings:
+        lines.extend(["", "### Static Routing and Analysis Findings", ""])
+        for finding in report.findings:
+            lines.append(
+                f"- {finding.severity.upper()}: {finding.title} "
+                f"(confidence {finding.confidence:.2f})"
+            )
+            lines.append(f"  - {finding.description}")
+            if finding.rule_indices:
+                lines.append(f"  - Rules: {', '.join(str(i) for i in finding.rule_indices)}")
+            if finding.recommendation:
+                lines.append(f"  - Recommendation: {finding.recommendation}")
     lines.extend(["", "## Balancers", ""])
     lines.append(_dump([item.model_dump(mode="json") for item in report.balancers]))
     lines.extend(["", "## Non-Proxy Outbounds", ""])
