@@ -42,10 +42,21 @@ an optional index.
 
 ## Supported Formats
 
-Planned supported inputs include HTTP(S) subscription URLs, local files, stdin,
-raw JSON, JSON arrays, JSON Lines, Xray JSON, Base64 variants, mixed share-link
-payloads, `vless://`, `vmess://`, `trojan://`, `ss://`, `socks://`, practical
-HTTP proxy links, identifiable WireGuard values, and local Happ encrypted links.
+Supported inputs include HTTP(S) subscription URLs, local files, stdin, raw
+JSON, Xray JSON, Base64 variants, mixed share-link payloads, `vless://`,
+`vmess://`, `trojan://`, `ss://`, `socks://`, practical HTTP proxy links, and
+line-delimited proxy-link files. Hysteria 2 is modeled as its own protocol
+family through `hysteria2://`, `hy2://`, and local Hysteria 2 YAML/JSON client
+configs; it is not represented as an Xray `streamSettings` transport.
+
+Hysteria 2 reconstructed YAML export is available for sensitive local use:
+
+```bash
+xsa hysteria2 export INPUT --format yaml --include-sensitive --yes --output-dir /tmp/xsa-hy2
+```
+
+Reconstructed Hysteria configs are generated from available URI/config fields
+and are not labelled original client JSON.
 
 ## Installation
 
@@ -75,8 +86,9 @@ implementation detail must be documented before inclusion.
 
 Client configurations reveal only client-visible values. Hidden server-side
 logic cannot be reconstructed reliably, REALITY private keys cannot be recovered,
-share links often omit full client policy, GeoIP is approximate, registry country
-is not physical server location, active measurements are point-in-time, and
+share links often omit full client policy, reconstructed Hysteria configs cannot
+recover fields absent from the URI, GeoIP is approximate, registry country is
+not physical server location, active measurements are point-in-time, and
 multiple endpoints do not prove a balancer.
 
 ## Development

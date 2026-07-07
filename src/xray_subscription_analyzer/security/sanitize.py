@@ -17,6 +17,13 @@ SENSITIVE_KEYS = {
     "sid",
     "authorization",
     "cookie",
+    "auth",
+    "obfs-password",
+    "pinSHA256",
+    "clientKey",
+    "client_key",
+    "clientKeyPath",
+    "token",
 }
 
 

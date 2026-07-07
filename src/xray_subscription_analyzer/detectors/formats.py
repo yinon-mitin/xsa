@@ -6,8 +6,16 @@ import re
 
 from xray_subscription_analyzer.models import DetectionResult
 
-LINK_RE = re.compile(rb"\b(vless|vmess|trojan|ss|socks)://", re.IGNORECASE)
-LINE_LINK_RE = re.compile(rb"^\s*(vless|vmess|trojan|ss|socks|https?)://", re.IGNORECASE)
+LINK_RE = re.compile(
+    rb"\b(vless|vmess|trojan|ss|socks|hysteria2|hy2|hysteria2\+realm|"
+    rb"hysteria2\+realm\+http)://",
+    re.IGNORECASE,
+)
+LINE_LINK_RE = re.compile(
+    rb"^\s*(vless|vmess|trojan|ss|socks|https?|hysteria2|hy2|hysteria2\+realm|"
+    rb"hysteria2\+realm\+http)://",
+    re.IGNORECASE,
+)
 BASE64_RE = re.compile(rb"^[A-Za-z0-9_\-+/=\s]+$")
 
 

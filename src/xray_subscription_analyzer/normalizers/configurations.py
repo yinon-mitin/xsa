@@ -50,6 +50,7 @@ def normalize_configurations(parsed: list[ParsedConfiguration]) -> list[Normaliz
                 },
                 stream_settings=item.stream_settings,
                 mux=item.mux,
+                hysteria2=item.hysteria2,
                 endpoints=endpoints,
                 unknown_fields=item.unknown_fields,
                 action=item.action,

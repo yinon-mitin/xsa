@@ -49,9 +49,15 @@ async def test_authorized_live_subscription_structural_preservation(tmp_path: Pa
         assert configuration.connection.protocol
         if configuration.connection.address is not None:
             assert configuration.connection.port is not None
-        assert configuration.stream_settings is not None
-        assert configuration.stream_settings.network is not None
-        assert configuration.stream_settings.security is not None
+        if configuration.connection.protocol == "hysteria2":
+            assert configuration.hysteria2 is not None
+            assert configuration.hysteria2.server
+            assert configuration.hysteria2.port is not None
+            assert configuration.stream_settings is None
+        else:
+            assert configuration.stream_settings is not None
+            assert configuration.stream_settings.network is not None
+            assert configuration.stream_settings.security is not None
     reality_configs = [
         config
         for config in markdown_report.configurations
@@ -70,6 +76,11 @@ async def test_authorized_live_subscription_structural_preservation(tmp_path: Pa
     ]
     assert xhttp_configs
     assert grpc_configs
+    hysteria2_configs = [
+        config for config in markdown_report.configurations if config.hysteria2 is not None
+    ]
+    if hysteria2_configs:
+        assert "Hysteria 2 TLS" in markdown_path.read_text(encoding="utf-8")
     assert markdown_path.is_file()
     assert json_path.is_file()
     markdown = markdown_path.read_text(encoding="utf-8")

@@ -7,7 +7,7 @@ import binascii
 import json
 from dataclasses import dataclass, field
 from typing import Any
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, parse_qsl, unquote, urlsplit
 
 from xray_subscription_analyzer.config import AppConfig
 from xray_subscription_analyzer.decoders.base64 import maybe_decode_base64
@@ -25,7 +25,19 @@ from xray_subscription_analyzer.parsers.xray_json import PROXY_PROTOCOLS
 from xray_subscription_analyzer.pipeline import _profile_headers
 from xray_subscription_analyzer.sources import classify_input, load_local_payload
 
-LINK_FILE_SCHEMES = {"vless", "vmess", "trojan", "ss", "socks", "http", "https"}
+LINK_FILE_SCHEMES = {
+    "vless",
+    "vmess",
+    "trojan",
+    "ss",
+    "socks",
+    "http",
+    "https",
+    "hysteria2",
+    "hy2",
+    "hysteria2+realm",
+    "hysteria2+realm+http",
+}
 
 
 @dataclass(frozen=True)
@@ -212,9 +224,80 @@ def reconstruct_outbound_from_share_link(link: str, *, index: int) -> dict[str, 
         return _vmess_outbound(parsed, index)
     if scheme == "ss":
         return _shadowsocks_outbound(parsed, index)
+    if scheme in {"hysteria2", "hy2", "hysteria2+realm", "hysteria2+realm+http"}:
+        return _hysteria2_reconstructed_config(parsed, index)
     if scheme in {"socks", "http", "https"}:
         return _simple_proxy_outbound(parsed, index, scheme=scheme)
     return {"protocol": scheme or "unsupported", "tag": f"proxy-{index:03d}"}
+
+
+def _hysteria2_reconstructed_config(parsed: Any, index: int) -> dict[str, Any]:
+    query = _query(parsed.query)
+    pairs = parse_qsl(parsed.query, keep_blank_values=True)
+    userinfo, host, port_expression = _split_authority(parsed.netloc)
+    auth = unquote(userinfo) if userinfo else query.get("auth")
+    server = host or parsed.hostname or ""
+    if port_expression:
+        server = f"{server}:{port_expression}"
+    config: dict[str, Any] = {
+        "_xsa_export_metadata": {
+            "fidelity": "reconstructed",
+            "artifact_kind": "reconstructed_hysteria2_client_config",
+            "source_scheme": parsed.scheme.lower(),
+            "index": index,
+        },
+        "server": server,
+    }
+    if auth:
+        config["auth"] = auth
+    tls = _drop_none(
+        {
+            "sni": query.get("sni"),
+            "insecure": _bool_or_original(query.get("insecure")),
+            "pinSHA256": query.get("pinSHA256"),
+            "ca": query.get("ca"),
+            "clientCertificate": query.get("clientCertificate"),
+            "clientKey": query.get("clientKey"),
+        }
+    )
+    if tls:
+        config["tls"] = tls
+    if "obfs" in query or "obfs-password" in query:
+        config["obfs"] = _drop_none(
+            {
+                "type": query.get("obfs"),
+                "password": query.get("obfs-password"),
+                "minPacketSize": _int_or_original(query.get("minPacketSize")),
+                "maxPacketSize": _int_or_original(query.get("maxPacketSize")),
+            }
+        )
+    if "fastOpen" in query:
+        config["fastOpen"] = _bool_or_original(query.get("fastOpen"))
+    if "lazy" in query:
+        config["lazy"] = _bool_or_original(query.get("lazy"))
+    unknown = [
+        {"key": key, "value": value}
+        for key, value in pairs
+        if key
+        not in {
+            "auth",
+            "sni",
+            "insecure",
+            "pinSHA256",
+            "ca",
+            "clientCertificate",
+            "clientKey",
+            "obfs",
+            "obfs-password",
+            "minPacketSize",
+            "maxPacketSize",
+            "fastOpen",
+            "lazy",
+        }
+    ]
+    if unknown:
+        config["xsaUnknownQueryParameters"] = unknown
+    return config
 
 
 def _vless_outbound(parsed: Any, index: int) -> dict[str, Any]:
@@ -435,6 +518,35 @@ def _query(query_string: str) -> dict[str, str]:
         key: values[-1] if values else ""
         for key, values in parse_qs(query_string, keep_blank_values=True).items()
     }
+
+
+def _split_authority(netloc: str) -> tuple[str | None, str | None, str | None]:
+    authority = netloc
+    userinfo: str | None = None
+    if "@" in authority:
+        userinfo, authority = authority.rsplit("@", 1)
+    if authority.startswith("["):
+        closing = authority.find("]")
+        if closing == -1:
+            return userinfo, None, None
+        host = authority[1:closing]
+        remainder = authority[closing + 1 :]
+        return userinfo, host, remainder[1:] if remainder.startswith(":") else None
+    if ":" not in authority:
+        return userinfo, authority or None, None
+    host, port_expression = authority.rsplit(":", 1)
+    return userinfo, host or None, port_expression or None
+
+
+def _bool_or_original(value: str | None) -> bool | str | None:
+    if value is None:
+        return None
+    lowered = value.lower()
+    if lowered in {"1", "true", "yes"}:
+        return True
+    if lowered in {"0", "false", "no"}:
+        return False
+    return value
 
 
 def _tag(parsed: Any, index: int) -> str:

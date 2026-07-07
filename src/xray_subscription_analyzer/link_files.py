@@ -36,6 +36,8 @@ from xray_subscription_analyzer.models import (
 )
 from xray_subscription_analyzer.normalizers.configurations import normalize_configurations
 from xray_subscription_analyzer.parsers.share_links import (
+    HYSTERIA2_SCHEMES,
+    parse_hysteria2_link,
     parse_shadowsocks_link,
     parse_trojan_link,
     parse_vless_link,
@@ -47,7 +49,16 @@ from xray_subscription_analyzer.validators.xray import (
     validate_config_file,
 )
 
-SUPPORTED_LINK_FILE_SCHEMES = {"vless", "vmess", "trojan", "ss", "socks", "http", "https"}
+SUPPORTED_LINK_FILE_SCHEMES = {
+    "vless",
+    "vmess",
+    "trojan",
+    "ss",
+    "socks",
+    "http",
+    "https",
+    *HYSTERIA2_SCHEMES,
+}
 
 
 def inspect_link_file(
@@ -224,9 +235,7 @@ def render_link_file_markdown(
         if config is None:
             continue
         protocol_counts[config.connection.protocol] += 1
-        stream = _stream(config)
-        network = _record_value(stream.network) or "unavailable"
-        security = _record_value(stream.security) or "unavailable"
+        network, security = _transport_summary(config)
         transport_counts[(str(network), str(security))] += 1
         if config.connection.address and config.connection.port:
             key = (config.connection.address, config.connection.port)
@@ -286,51 +295,53 @@ def render_link_file_markdown(
         config = item.configuration
         if config is None:
             continue
-        stream = _stream(config)
         name = config.display_name or f"Line {item.line_number}"
-        lines.extend(
-            [
-                f"### Line {item.line_number} - {name}",
-                "",
-                "#### Connection",
-                f"- Protocol: {config.connection.protocol}",
-                f"- Address: {config.connection.address or 'unavailable'}",
-                f"- Port: {config.connection.port or 'unavailable'}",
-                f"- Flow: {config.connection.flow or 'unavailable'}",
-                "",
-                "#### Transport",
-                f"- Network: {_record_value(stream.network) or 'unavailable'}",
-                f"- Security: {_record_value(stream.security) or 'unavailable'}",
-                "",
-                "#### REALITY / TLS",
-                _dump(stream.reality_settings or stream.tls_settings or {}),
-                "",
-                "#### MUX",
-                _dump(config.mux.model_dump(mode="json") if config.mux else {}),
-                "",
-                "#### Stream Settings",
-                _dump(stream.model_dump(mode="json")),
-                "",
-                "#### SockOpt",
-                _dump(stream.sockopt or {}),
-                "",
-                "#### gRPC",
-                _dump(stream.grpc_settings or {}),
-                "",
-                "#### XHTTP",
-                _dump(stream.xhttp_settings or {}),
-                "",
-                "#### Validation",
-                _dump(item.validation or [{"status": "not_tested"}]),
-                "",
-                "#### Enrichment",
-                "Not collected in this report slice.",
-                "",
-                "#### Availability",
-                "Not tested.",
-                "",
-            ]
-        )
+        lines.extend([f"### Line {item.line_number} - {name}", ""])
+        if config.hysteria2 is not None:
+            lines.extend(_hysteria2_link_markdown(config, item.validation))
+        else:
+            stream = _stream(config)
+            lines.extend(
+                [
+                    "#### Connection",
+                    f"- Protocol: {config.connection.protocol}",
+                    f"- Address: {config.connection.address or 'unavailable'}",
+                    f"- Port: {config.connection.port or 'unavailable'}",
+                    f"- Flow: {config.connection.flow or 'unavailable'}",
+                    "",
+                    "#### Transport",
+                    f"- Network: {_record_value(stream.network) or 'unavailable'}",
+                    f"- Security: {_record_value(stream.security) or 'unavailable'}",
+                    "",
+                    "#### REALITY / TLS",
+                    _dump(stream.reality_settings or stream.tls_settings or {}),
+                    "",
+                    "#### MUX",
+                    _dump(config.mux.model_dump(mode="json") if config.mux else {}),
+                    "",
+                    "#### Stream Settings",
+                    _dump(stream.model_dump(mode="json")),
+                    "",
+                    "#### SockOpt",
+                    _dump(stream.sockopt or {}),
+                    "",
+                    "#### gRPC",
+                    _dump(stream.grpc_settings or {}),
+                    "",
+                    "#### XHTTP",
+                    _dump(stream.xhttp_settings or {}),
+                    "",
+                    "#### Validation",
+                    _dump(item.validation or [{"status": "not_tested"}]),
+                    "",
+                    "#### Enrichment",
+                    "Not collected in this report slice.",
+                    "",
+                    "#### Availability",
+                    "Not tested.",
+                    "",
+                ]
+            )
     if len(detailed) > max_detailed_configurations:
         lines.append(
             f"Details truncated to {max_detailed_configurations} configurations; "
@@ -503,6 +514,17 @@ def validate_link_file_items(
         if not binaries:
             item.validation = [{"status": "xray_missing", "valid": False}]
             continue
+        if item.configuration.connection.protocol == "hysteria2":
+            item.validation = [
+                {
+                    "status": "unsupported_validator",
+                    "valid": False,
+                    "protocol": "hysteria2",
+                    "validator": "xray",
+                    "error": "Hysteria 2 configurations require the Hysteria validator.",
+                }
+            ]
+            continue
         link = item.raw_line.get_secret_value().strip()
         try:
             outbound = reconstruct_outbound_from_share_link(link, index=item.line_number)
@@ -532,6 +554,8 @@ def _parse_supported_link(
         return parse_vmess_link(value, index=index)
     if scheme == "ss":
         return parse_shadowsocks_link(value, index=index)
+    if scheme in HYSTERIA2_SCHEMES:
+        return parse_hysteria2_link(value, index=index)
     if scheme in {"socks", "http", "https"}:
         return _parse_simple_proxy_link(value, scheme=scheme, index=index)
     return None
@@ -596,6 +620,10 @@ def _validate_uri(parsed: Any, scheme: str) -> None:
             raise ValueError("invalid_port") from exc
         if port is None:
             raise ValueError("missing_port")
+    if scheme in HYSTERIA2_SCHEMES:
+        if not parsed.hostname:
+            raise ValueError("missing_host")
+        _validate_hysteria2_port(parsed.netloc)
 
 
 def _item(
@@ -685,9 +713,7 @@ def _bucket_endpoint_transport(items: list[LinkFileItem]) -> dict[str, list[Link
     for item in items:
         config = item.configuration
         if config and config.connection.address and config.connection.port:
-            stream = _stream(config)
-            network = _record_value(stream.network) or "none"
-            security = _record_value(stream.security) or "none"
+            network, security = _transport_summary(config)
             buckets[
                 f"{config.connection.address}:{config.connection.port}:{network}:{security}"
             ].append(item)
@@ -699,19 +725,30 @@ def _bucket_transport(items: list[LinkFileItem]) -> dict[str, list[LinkFileItem]
     for item in items:
         config = item.configuration
         if config:
-            stream = _stream(config)
-            network = _record_value(stream.network) or "none"
-            security = _record_value(stream.security) or "none"
-            profile = {
-                "network": network,
-                "security": security,
-                "reality": stream.reality_settings,
-                "tls": stream.tls_settings,
-                "grpc": stream.grpc_settings,
-                "xhttp": stream.xhttp_settings,
-                "sockopt": stream.sockopt,
-                "mux": config.mux.model_dump(mode="json") if config.mux else None,
-            }
+            network, security = _transport_summary(config)
+            if config.hysteria2 is not None:
+                profile = {
+                    "protocol": "hysteria2",
+                    "tls": config.hysteria2.tls.model_dump(mode="json")
+                    if config.hysteria2.tls
+                    else None,
+                    "obfuscation": config.hysteria2.obfuscation.model_dump(mode="json")
+                    if config.hysteria2.obfuscation
+                    else None,
+                    "multi_port": config.hysteria2.multi_port,
+                }
+            else:
+                stream = _stream(config)
+                profile = {
+                    "network": network,
+                    "security": security,
+                    "reality": stream.reality_settings,
+                    "tls": stream.tls_settings,
+                    "grpc": stream.grpc_settings,
+                    "xhttp": stream.xhttp_settings,
+                    "sockopt": stream.sockopt,
+                    "mux": config.mux.model_dump(mode="json") if config.mux else None,
+                }
             buckets[sha256_fingerprint(profile)].append(item)
     return buckets
 
@@ -753,6 +790,7 @@ def _csv_row(item: LinkFileItem | None) -> dict[str, Any]:
     config = item.configuration if item else None
     stream = config.stream_settings if config else None
     connection = config.connection if config else None
+    hysteria2 = config.hysteria2 if config else None
     xhttp = stream.xhttp_settings if stream and stream.xhttp_settings else {}
     grpc = stream.grpc_settings if stream and stream.grpc_settings else {}
     reality = stream.reality_settings if stream and stream.reality_settings else {}
@@ -764,10 +802,10 @@ def _csv_row(item: LinkFileItem | None) -> dict[str, Any]:
         "protocol": connection.protocol if connection else None,
         "address": connection.address if connection else None,
         "port": connection.port if connection else None,
-        "network": _record_value(stream.network) if stream else None,
-        "security": _record_value(stream.security) if stream else None,
+        "network": _transport_summary(config)[0] if config else None,
+        "security": _transport_summary(config)[1] if config else None,
         "flow": connection.flow if connection else None,
-        "sni": reality.get("serverName"),
+        "sni": hysteria2.tls.sni if hysteria2 and hysteria2.tls else reality.get("serverName"),
         "fingerprint": reality.get("fingerprint"),
         "reality_public_key_present": bool(reality.get("publicKey")),
         "short_id_present": bool(reality.get("shortId")),
@@ -850,6 +888,119 @@ def _validation_status(item: LinkFileItem) -> str | None:
     if all(record.get("valid") for record in item.validation):
         return "valid"
     return str(item.validation[0].get("status") or "invalid")
+
+
+def _transport_summary(config: NormalizedConfiguration) -> tuple[str, str]:
+    if config.hysteria2 is not None:
+        obfs = config.hysteria2.obfuscation.type if config.hysteria2.obfuscation else "none"
+        return "udp/quic", f"hysteria2-tls; obfs={obfs}"
+    stream = _stream(config)
+    return str(_record_value(stream.network) or "none"), str(
+        _record_value(stream.security) or "none"
+    )
+
+
+def _hysteria2_link_markdown(
+    config: NormalizedConfiguration,
+    validation: list[dict[str, Any]],
+) -> list[str]:
+    hy2 = config.hysteria2
+    if hy2 is None:
+        return []
+    tls = hy2.tls
+    obfs = hy2.obfuscation
+    quic = hy2.quic
+    return [
+        "#### Connection",
+        "- Protocol: Hysteria 2",
+        f"- Server: {hy2.server}",
+        f"- Port: {hy2.port if hy2.port is not None else 'unavailable'}",
+        f"- Multi-port: {hy2.multi_port or 'unavailable'}",
+        f"- Authentication: {'present' if hy2.auth else 'absent'}",
+        f"- Realm mode: {'yes' if hy2.realm else 'no'}",
+        "",
+        "#### Hysteria 2 TLS",
+        _dump(
+            tls.model_dump(mode="json")
+            if tls
+            else {
+                "sni": None,
+                "insecure": None,
+                "pin_sha256_present": None,
+            }
+        ),
+        "",
+        "#### Obfuscation",
+        _dump(obfs.model_dump(mode="json") if obfs else {}),
+        "",
+        "#### UDP Transport and Port Hopping",
+        _dump(
+            {
+                "transport": hy2.transport.model_dump(mode="json") if hy2.transport else None,
+                "port_set": hy2.port_set.model_dump(mode="json") if hy2.port_set else None,
+            }
+        ),
+        "",
+        "#### Hysteria 2 QUIC",
+        _dump(quic.model_dump(mode="json") if quic else {}),
+        "",
+        "#### Congestion Control",
+        _dump(hy2.congestion.model_dump(mode="json") if hy2.congestion else {}),
+        "",
+        "#### Bandwidth",
+        _dump(hy2.bandwidth.model_dump(mode="json") if hy2.bandwidth else {}),
+        "",
+        "#### Resolver",
+        _dump(hy2.resolver or {}),
+        "",
+        "#### Local Client Modes",
+        _dump(hy2.local_modes),
+        "",
+        "#### Validation",
+        _dump(validation or [{"status": "not_tested"}]),
+        "",
+        "#### Enrichment",
+        "Not collected in this report slice.",
+        "",
+        "#### Availability",
+        "Not tested.",
+        "",
+    ]
+
+
+def _validate_hysteria2_port(netloc: str) -> None:
+    authority = netloc.rsplit("@", 1)[-1]
+    if authority.startswith("["):
+        closing = authority.find("]")
+        remainder = authority[closing + 1 :] if closing >= 0 else ""
+        expression = remainder[1:] if remainder.startswith(":") else None
+    elif ":" in authority:
+        expression = authority.rsplit(":", 1)[1]
+    else:
+        expression = None
+    if expression is None:
+        return
+    for part in expression.split(","):
+        if not part:
+            raise ValueError("invalid_port")
+        if "-" in part:
+            raw_start, raw_end = part.split("-", 1)
+            start = _port_int(raw_start)
+            end = _port_int(raw_end)
+            if start > end:
+                raise ValueError("invalid_port_range")
+        else:
+            _port_int(part)
+
+
+def _port_int(value: str) -> int:
+    try:
+        port = int(value)
+    except ValueError as exc:
+        raise ValueError("invalid_port") from exc
+    if port < 1 or port > 65535:
+        raise ValueError("invalid_port")
+    return port
 
 
 def _stream(config: NormalizedConfiguration) -> StreamSettings:

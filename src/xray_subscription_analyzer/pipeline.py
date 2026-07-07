@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from xray_subscription_analyzer.analyzers.preservation import (
     build_preservation_diagnostics,
     has_dropped_fields,
@@ -27,7 +29,10 @@ from xray_subscription_analyzer.models import (
     InspectReport,
 )
 from xray_subscription_analyzer.normalizers.configurations import normalize_configurations
-from xray_subscription_analyzer.parsers.share_links import parse_share_links
+from xray_subscription_analyzer.parsers.share_links import (
+    parse_hysteria2_client_config,
+    parse_share_links,
+)
 from xray_subscription_analyzer.parsers.xray_json import (
     extract_dns_policy,
     extract_routing_policy,
@@ -165,11 +170,23 @@ def _parse_payload(payload: bytes) -> tuple[list[Any], list[Any], Any, Any]:
             document = json.loads(stripped)
         except json.JSONDecodeError as exc:
             raise ParsingError(f"JSON payload could not be parsed: {exc}") from exc
+        if isinstance(document, dict):
+            hysteria2 = parse_hysteria2_client_config(document)
+            if hysteria2 is not None:
+                return [hysteria2], hysteria2.unknown_fields, None, None
         parsed, unknowns = parse_xray_document(document)
         return parsed, unknowns, extract_dns_policy(document), extract_routing_policy(document)
     parsed = parse_share_links(text)
     if parsed:
         return parsed, [], None, None
+    try:
+        yaml_document = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise ParsingError("No supported configurations were found in the payload.") from exc
+    if isinstance(yaml_document, dict):
+        hysteria2 = parse_hysteria2_client_config(yaml_document)
+        if hysteria2 is not None:
+            return [hysteria2], hysteria2.unknown_fields, None, None
     raise ParsingError("No supported configurations were found in the payload.")
 
 

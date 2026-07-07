@@ -222,6 +222,122 @@ class StreamSettings(BaseModel):
     unknown_fields: list[UnknownField] = Field(default_factory=list)
 
 
+class PortRange(BaseModel):
+    """A compact port range without expanding large Hysteria multi-port sets."""
+
+    start: int
+    end: int
+
+
+class Hysteria2PortSet(BaseModel):
+    """Source-faithful Hysteria 2 port or multi-port expression."""
+
+    original: str
+    ranges: list[PortRange] = Field(default_factory=list)
+    unique_port_count: int | None = None
+
+
+class Hysteria2TlsSettings(BaseModel):
+    """Hysteria 2 TLS settings, separate from Xray TLS and REALITY."""
+
+    sni: str | None = None
+    insecure: bool | None = None
+    pin_sha256_present: bool | None = None
+    ca_present: bool | None = None
+    client_certificate_present: bool | None = None
+    client_key_present: bool | None = None
+    source_faithful: dict[str, Any] = Field(default_factory=dict)
+    unknown_fields: dict[str, Any] = Field(default_factory=dict)
+
+
+class Hysteria2ObfuscationSettings(BaseModel):
+    """Hysteria 2 QUIC obfuscation settings."""
+
+    type: str | None = None
+    password_present: bool | None = None
+    min_packet_size: int | None = None
+    max_packet_size: int | None = None
+    source_faithful: dict[str, Any] = Field(default_factory=dict)
+    unknown_fields: dict[str, Any] = Field(default_factory=dict)
+
+
+class Hysteria2TransportSettings(BaseModel):
+    """Hysteria 2 UDP transport and port-hopping settings."""
+
+    type: str | None = None
+    hop_interval: str | None = None
+    min_hop_interval: str | None = None
+    max_hop_interval: str | None = None
+    source_faithful: dict[str, Any] = Field(default_factory=dict)
+    unknown_fields: dict[str, Any] = Field(default_factory=dict)
+
+
+class Hysteria2QuicSettings(BaseModel):
+    """Hysteria 2 QUIC tuning settings."""
+
+    init_stream_receive_window: int | None = None
+    max_stream_receive_window: int | None = None
+    init_conn_receive_window: int | None = None
+    max_conn_receive_window: int | None = None
+    max_idle_timeout: str | None = None
+    keep_alive_period: str | None = None
+    disable_path_mtu_discovery: bool | None = None
+    sockopts: dict[str, Any] | None = None
+    source_faithful: dict[str, Any] = Field(default_factory=dict)
+    unknown_fields: dict[str, Any] = Field(default_factory=dict)
+
+
+class Hysteria2CongestionSettings(BaseModel):
+    """Hysteria 2 congestion-control settings."""
+
+    type: str | None = None
+    bbr_profile: str | None = None
+    source_faithful: dict[str, Any] = Field(default_factory=dict)
+    unknown_fields: dict[str, Any] = Field(default_factory=dict)
+
+
+class Hysteria2BandwidthValue(BaseModel):
+    """A Hysteria 2 bandwidth value with original and normalized forms."""
+
+    original: str
+    bits_per_second: int | None = None
+
+
+class Hysteria2BandwidthSettings(BaseModel):
+    """Hysteria 2 bandwidth declarations, not measured throughput."""
+
+    up: Hysteria2BandwidthValue | None = None
+    down: Hysteria2BandwidthValue | None = None
+    source_faithful: dict[str, Any] = Field(default_factory=dict)
+    unknown_fields: dict[str, Any] = Field(default_factory=dict)
+
+
+class Hysteria2Settings(BaseModel):
+    """Protocol-specific Hysteria 2 configuration data."""
+
+    server: str
+    host: str | None = None
+    port: int | None = None
+    port_omitted: bool = False
+    multi_port: str | None = None
+    port_set: Hysteria2PortSet | None = None
+    auth: SecretStr | None = None
+    auth_type: str | None = None
+    tls: Hysteria2TlsSettings | None = None
+    obfuscation: Hysteria2ObfuscationSettings | None = None
+    transport: Hysteria2TransportSettings | None = None
+    quic: Hysteria2QuicSettings | None = None
+    congestion: Hysteria2CongestionSettings | None = None
+    bandwidth: Hysteria2BandwidthSettings | None = None
+    fast_open: bool | None = None
+    lazy: bool | None = None
+    resolver: dict[str, Any] | None = None
+    local_modes: dict[str, Any] = Field(default_factory=dict)
+    realm: dict[str, Any] | None = None
+    source_faithful: dict[str, Any] = Field(default_factory=dict)
+    unknown_fields: dict[str, Any] = Field(default_factory=dict)
+
+
 class ConnectionSettings(BaseModel):
     """Common endpoint-facing connection settings."""
 
@@ -458,6 +574,7 @@ class ParsedConfiguration(BaseModel):
     connection: ConnectionSettings | None = None
     stream_settings: StreamSettings | None = None
     mux: MuxSettings | None = None
+    hysteria2: Hysteria2Settings | None = None
     unknown_fields: list[UnknownField] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     action: Literal["proxy", "direct", "block", "dns", "internal", "unsupported"] = "proxy"
@@ -471,6 +588,7 @@ class NormalizedConfiguration(BaseModel):
     source_faithful: dict[str, Any] = Field(default_factory=dict)
     stream_settings: StreamSettings | None = None
     mux: MuxSettings | None = None
+    hysteria2: Hysteria2Settings | None = None
     endpoints: list[Endpoint] = Field(default_factory=list)
     unknown_fields: list[UnknownField] = Field(default_factory=list)
     action: Literal["proxy", "direct", "block", "dns", "internal", "unsupported"] = "proxy"

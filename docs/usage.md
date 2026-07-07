@@ -35,6 +35,16 @@ Generated client configuration export:
 xsa config build INPUT --per-server --include-sensitive --yes --output-dir /tmp/xsa-client-configs
 ```
 
+Hysteria 2 reconstructed client config export:
+
+```bash
+xsa hysteria2 export INPUT --format yaml --include-sensitive --yes --output-dir /tmp/xsa-hy2
+```
+
+Hysteria 2 URI inputs preserve default port behavior, multi-port expressions,
+SNI, obfuscation, QUIC-related tuning, and bandwidth declarations. A generated
+YAML file is a reconstructed Hysteria client config, not original client JSON.
+
 Raw exports and generated configs may contain working access credentials. Keep
 them outside the repository unless you are using sanitized fixtures.
 

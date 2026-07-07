@@ -21,6 +21,7 @@ from xray_subscription_analyzer.enrichers.dns import inspect_hosts_dns
 from xray_subscription_analyzer.enrichers.network import inspect_ip_network
 from xray_subscription_analyzer.errors import ExitCode, XsaError
 from xray_subscription_analyzer.exporters.client_config import build_client_configs
+from xray_subscription_analyzer.exporters.hysteria2 import export_hysteria2_configs
 from xray_subscription_analyzer.exporters.raw import (
     RawExportMode,
     RawExportResult,
@@ -52,6 +53,7 @@ ip_app = typer.Typer(help="Inspect endpoint infrastructure.", no_args_is_help=Tr
 endpoint_app = typer.Typer(help="Run authorized endpoint checks.", no_args_is_help=True)
 raw_app = typer.Typer(help="Export protected source artifacts.", no_args_is_help=True)
 config_app = typer.Typer(help="Build generated Xray client configs.", no_args_is_help=True)
+hysteria2_app = typer.Typer(help="Export and validate Hysteria 2 configs.", no_args_is_help=True)
 app.add_typer(profile_app, name="profile")
 app.add_typer(cache_app, name="cache")
 app.add_typer(source_app, name="source")
@@ -60,6 +62,7 @@ app.add_typer(ip_app, name="ip")
 app.add_typer(endpoint_app, name="endpoint")
 app.add_typer(raw_app, name="raw")
 app.add_typer(config_app, name="config")
+app.add_typer(hysteria2_app, name="hysteria2")
 console = Console()
 
 
@@ -655,6 +658,56 @@ def config_build(
             encoding="utf-8",
         )
         console.print(f"Validation results written: {validation_path}")
+
+
+@hysteria2_app.command("export")
+def hysteria2_export(
+    input_value: Annotated[str, typer.Argument(help="Authorized input containing Hysteria 2.")],
+    output_format: Annotated[str, typer.Option("--format", help="Export format: yaml.")] = "yaml",
+    profile: Annotated[str, typer.Option(help="Request profile name.")] = "generic",
+    output_dir: Annotated[Path, typer.Option(help="Output directory.")] = Path(
+        "xsa-hysteria2-configs"
+    ),
+    include_sensitive: Annotated[
+        bool,
+        typer.Option(help="Acknowledge generated configs include credentials."),
+    ] = False,
+    yes: Annotated[
+        bool, typer.Option("--yes", help="Proceed noninteractively after warning.")
+    ] = False,
+    force: Annotated[bool, typer.Option(help="Overwrite existing generated configs.")] = False,
+    user_agent: Annotated[str | None, typer.Option(help="Override request User-Agent.")] = None,
+) -> None:
+    """Export reconstructed Hysteria 2 client configurations."""
+
+    try:
+        artifacts = asyncio.run(
+            collect_source_artifacts(
+                input_value,
+                profile_name=profile,
+                config=AppConfig(),
+                user_agent=user_agent,
+            )
+        )
+        result = export_hysteria2_configs(
+            artifacts,
+            output_dir=output_dir,
+            output_format=output_format,
+            include_sensitive=include_sensitive,
+            yes=yes,
+            force=force,
+            config=AppConfig(),
+        )
+    except XsaError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(exc.exit_code) from exc
+    console.print(
+        "[yellow]WARNING:[/yellow] reconstructed Hysteria 2 configs may contain credentials. "
+        "Do not publish or commit them."
+    )
+    console.print(f"Hysteria 2 configs: {len(result.files) - 1}")
+    console.print(f"Manifest written: {result.manifest_path}")
+    raise typer.Exit(ExitCode.OK)
 
 
 @app.command()

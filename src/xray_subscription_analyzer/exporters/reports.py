@@ -253,6 +253,8 @@ def render_json(report: InspectReport) -> dict[str, Any]:
 
 def _configuration_markdown(index: int, configuration: NormalizedConfiguration) -> list[str]:
     connection = configuration.connection
+    if configuration.hysteria2 is not None:
+        return _hysteria2_configuration_markdown(index, configuration)
     stream = configuration.stream_settings
     lines = [
         "",
@@ -337,17 +339,115 @@ def _configuration_markdown(index: int, configuration: NormalizedConfiguration) 
     return lines
 
 
+def _hysteria2_configuration_markdown(
+    index: int,
+    configuration: NormalizedConfiguration,
+) -> list[str]:
+    connection = configuration.connection
+    hy2 = configuration.hysteria2
+    if hy2 is None:
+        return []
+    tls = hy2.tls
+    obfs = hy2.obfuscation
+    lines = [
+        "",
+        f"## Configuration {index} - {configuration.display_name or 'Name unavailable'}",
+        "",
+        "### Connection",
+        "",
+        "- Protocol: Hysteria 2",
+        f"- Server: {hy2.server}",
+        f"- Address: {connection.address or 'unavailable'}",
+        f"- Port: {connection.port if connection.port is not None else 'unavailable'}",
+        f"- Multi-port: {hy2.multi_port or 'unavailable'}",
+        f"- Authentication: {'present' if hy2.auth else 'absent'}",
+        f"- Realm mode: {'yes' if hy2.realm else 'no'}",
+        "",
+        "### Hysteria 2 TLS",
+        "",
+        _dump(
+            tls.model_dump(mode="json")
+            if tls
+            else {
+                "sni": None,
+                "insecure": None,
+                "pin_sha256_present": None,
+            }
+        ),
+        "",
+        "### Obfuscation",
+        "",
+        _dump(obfs.model_dump(mode="json") if obfs else {}),
+        "",
+        "### UDP Transport and Port Hopping",
+        "",
+        _dump(
+            {
+                "transport": hy2.transport.model_dump(mode="json") if hy2.transport else None,
+                "port_set": hy2.port_set.model_dump(mode="json") if hy2.port_set else None,
+            }
+        ),
+        "",
+        "### Hysteria 2 QUIC",
+        "",
+        _dump(hy2.quic.model_dump(mode="json") if hy2.quic else {}),
+        "",
+        "### Hysteria 2 QUIC Socket Options",
+        "",
+        _dump(hy2.quic.sockopts if hy2.quic and hy2.quic.sockopts else {}),
+        "",
+        "### Congestion Control",
+        "",
+        _dump(hy2.congestion.model_dump(mode="json") if hy2.congestion else {}),
+        "",
+        "### Bandwidth",
+        "",
+        _dump(hy2.bandwidth.model_dump(mode="json") if hy2.bandwidth else {}),
+        "",
+        "### Resolver",
+        "",
+        _dump(hy2.resolver or {}),
+        "",
+        "### Local Client Modes",
+        "",
+        _dump(hy2.local_modes),
+        "",
+        "### Validation",
+        "",
+        "Not tested.",
+        "",
+        "### Availability",
+        "",
+        "Not tested.",
+        "",
+        "### Latency",
+        "",
+        "Not measured.",
+        "",
+        "### Unknown Fields",
+        "",
+        _dump(hy2.unknown_fields),
+    ]
+    if configuration.unknown_fields:
+        lines.extend(
+            ["", "### Additional or Unknown Fields", ""]
+            + [f"- `{field.source_path}`: `{field.key}`" for field in configuration.unknown_fields]
+        )
+    return lines
+
+
 def _action_line(action: ParsedConfiguration) -> str:
     protocol = action.source_faithful.get("protocol", "unknown")
     return f"- {action.action}: {protocol} at {action.source_pointer or 'unknown source'}"
 
 
 def _transport_types(configurations: list[NormalizedConfiguration]) -> list[str]:
-    values = {
-        str(config.stream_settings.network.value)
-        for config in configurations
-        if config.stream_settings and config.stream_settings.network
-    }
+    values: set[str] = set()
+    for config in configurations:
+        if config.hysteria2 is not None:
+            values.add("hysteria2")
+        elif config.stream_settings and config.stream_settings.network:
+            values.add(str(config.stream_settings.network.value))
     return sorted(values)
 
 

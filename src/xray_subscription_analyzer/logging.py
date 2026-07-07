@@ -9,12 +9,19 @@ from urllib.parse import urlsplit, urlunsplit
 
 import structlog
 
-TOKEN_RE = re.compile(r"(?i)(uuid|password|passwd|token|key|secret|authorization|cookie)=([^&\s]+)")
+TOKEN_RE = re.compile(
+    r"(?i)(uuid|password|passwd|token|key|secret|authorization|cookie|auth|"
+    r"obfs-password|pinSHA256|clientKey)=([^&\s]+)"
+)
 UUID_RE = re.compile(
     r"\b[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b",
     re.IGNORECASE,
 )
-PROXY_LINK_RE = re.compile(r"\b(vless|vmess|trojan|ss|socks)://[^\s]+", re.IGNORECASE)
+PROXY_LINK_RE = re.compile(
+    r"\b(vless|vmess|trojan|ss|socks|hysteria2|hy2|hysteria2\+realm|"
+    r"hysteria2\+realm\+http)://[^\s]+",
+    re.IGNORECASE,
+)
 
 
 def redact_value(value: Any) -> Any:

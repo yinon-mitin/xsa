@@ -15,6 +15,12 @@ Logs always redact subscription URLs, token-like query values, UUIDs, passwords,
 authorization headers, cookies, decrypted Happ values, raw payloads, and full
 credential-bearing proxy links.
 
+For Hysteria 2, ordinary reports and logs also redact userinfo auth, `auth`
+query values, `obfs-password`, YAML `auth`, obfuscation passwords, local
+SOCKS/HTTP listener credentials, certificate pins, realm tokens, and client key
+paths or contents. Hysteria 2 obfuscation is reported as obfuscation, not
+encryption.
+
 ## Sensitive raw exports
 
 Raw exports intentionally bypass report redaction and are disabled by default.
@@ -33,7 +39,10 @@ The project keeps these representations distinct:
 - Original outbound JSON: an outbound object supplied by an Xray JSON response.
   This is never claimed for share links.
 - Reconstructed outbound JSON: a best-effort Xray outbound generated from a
-  compact share link. It is labelled `reconstructed`, not raw or original.
+  compact Xray-compatible share link. It is labelled `reconstructed`, not raw or
+  original.
+- Reconstructed Hysteria 2 client config: a Hysteria YAML config generated from
+  a Hysteria URI or config source. It is labelled `reconstructed`, not original.
 - Generated client configuration: a validation/use-oriented Xray client config
   built from available data plus documented local defaults.
 
