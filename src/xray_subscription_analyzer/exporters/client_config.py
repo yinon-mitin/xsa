@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -53,6 +54,8 @@ def build_client_configs(
     root = (output_dir or Path("xsa-client-configs")).expanduser().resolve()
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(root, 0o700)
+    if force:
+        _clear_known_config_paths(root)
     paths: list[Path] = []
     manifest: dict[str, Any] = {
         "run_id": str(uuid.uuid4()),
@@ -176,3 +179,21 @@ def _write_json(path: Path, value: Any, *, force: bool) -> None:
         if temporary.exists():
             temporary.unlink()
         raise
+
+
+def _clear_known_config_paths(root: Path) -> None:
+    targets = [
+        root / "manifest.json",
+        root / "validation.json",
+        root / "combined-client.json",
+        *root.glob("*-client-config.json"),
+    ]
+    for target in targets:
+        if not target.exists() and not target.is_symlink():
+            continue
+        if target.is_symlink():
+            raise StorageError("Refusing to clear a symlinked generated config path.")
+        if target.is_dir():
+            shutil.rmtree(target)
+        else:
+            target.unlink()

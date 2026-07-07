@@ -272,3 +272,49 @@ async def test_generated_client_config_is_labelled_generated(tmp_path: Path) -> 
     assert generated["outbounds"][0]["settings"]["vnext"][0]["users"][0]["id"] == SAMPLE_UUID
     assert manifest["fidelity"] == "generated"
     assert "Local SOCKS inbound" in manifest["generated_defaults"][0]
+
+
+@pytest.mark.asyncio
+async def test_generated_client_config_force_removes_stale_files(tmp_path: Path) -> None:
+    first_artifacts = await collect_source_artifacts(
+        "\n".join([_share_link(), _share_link().replace("#Example", "#Example2")]),
+        profile_name="generic",
+        config=AppConfig(),
+    )
+    second_artifacts = await collect_source_artifacts(
+        _share_link(),
+        profile_name="generic",
+        config=AppConfig(),
+    )
+    output_dir = tmp_path / "configs"
+
+    build_client_configs(
+        first_artifacts,
+        include_sensitive=True,
+        yes=True,
+        per_server=True,
+        combined=False,
+        output_dir=output_dir,
+        output=None,
+        force=False,
+        config=AppConfig(),
+    )
+    (output_dir / "validation.json").write_text("[]", encoding="utf-8")
+    assert (output_dir / "002-client-config.json").is_file()
+
+    result = build_client_configs(
+        second_artifacts,
+        include_sensitive=True,
+        yes=True,
+        per_server=True,
+        combined=False,
+        output_dir=output_dir,
+        output=None,
+        force=True,
+        config=AppConfig(),
+    )
+
+    manifest = json.loads(result.manifest_path.read_text())
+    assert len(manifest["configurations"]) == 1
+    assert not (output_dir / "002-client-config.json").exists()
+    assert not (output_dir / "validation.json").exists()
