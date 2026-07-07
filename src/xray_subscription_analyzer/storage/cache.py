@@ -167,12 +167,12 @@ class EnrichmentCache:
             schema_version=SCHEMA_VERSION,
         )
 
-    def status(self) -> dict[str, Any]:
+    def status(self, *, verbose: bool = False) -> dict[str, Any]:
         """Return cache counts grouped by provider and query type."""
 
         try:
             with self._connect() as connection:
-                rows = connection.execute(
+                cursor = connection.execute(
                     """
                     SELECT provider, query_type, COUNT(*),
                            SUM(CASE WHEN expires_at <= ? THEN 1 ELSE 0 END)
@@ -181,10 +181,28 @@ class EnrichmentCache:
                     ORDER BY provider, query_type
                     """,
                     (datetime.now(UTC).isoformat(),),
-                ).fetchall()
+                )
+                try:
+                    rows = cursor.fetchall()
+                finally:
+                    cursor.close()
+                status_rows = []
+                if verbose:
+                    cursor = connection.execute(
+                        """
+                        SELECT provider, status, COUNT(*)
+                        FROM enrichment_cache
+                        GROUP BY provider, status
+                        ORDER BY provider, status
+                        """
+                    )
+                    try:
+                        status_rows = cursor.fetchall()
+                    finally:
+                        cursor.close()
         except sqlite3.DatabaseError as exc:
             raise StorageError(f"Cache status failed: {exc}") from exc
-        return {
+        payload: dict[str, Any] = {
             "path": str(self.path),
             "schema_version": SCHEMA_VERSION,
             "groups": [
@@ -197,6 +215,11 @@ class EnrichmentCache:
                 for row in rows
             ],
         }
+        if verbose:
+            payload["status_groups"] = [
+                {"provider": row[0], "status": row[1], "count": row[2]} for row in status_rows
+            ]
+        return payload
 
     def clear(
         self,
@@ -228,6 +251,63 @@ class EnrichmentCache:
                 return cursor.rowcount
         except sqlite3.DatabaseError as exc:
             raise StorageError(f"Cache clear failed: {exc}") from exc
+
+    def vacuum(self) -> None:
+        """Compact the SQLite cache database."""
+
+        try:
+            with self._connect() as connection:
+                cursor = connection.execute("VACUUM")
+                cursor.close()
+        except sqlite3.DatabaseError as exc:
+            raise StorageError(f"Cache vacuum failed: {exc}") from exc
+
+    def doctor(self) -> dict[str, Any]:
+        """Validate cache integrity and schema-version compatibility."""
+
+        try:
+            with self._connect() as connection:
+                cursor = connection.execute("PRAGMA quick_check")
+                try:
+                    quick_check = cursor.fetchone()
+                finally:
+                    cursor.close()
+                cursor = connection.execute(
+                    """
+                    SELECT COUNT(*)
+                    FROM sqlite_master
+                    WHERE type = 'table' AND name = 'enrichment_cache'
+                    """
+                )
+                try:
+                    schema_exists = cursor.fetchone()[0] == 1
+                finally:
+                    cursor.close()
+                unsupported_versions = 0
+                if schema_exists:
+                    cursor = connection.execute(
+                        """
+                        SELECT COUNT(*)
+                        FROM enrichment_cache
+                        WHERE schema_version != ?
+                        """,
+                        (SCHEMA_VERSION,),
+                    )
+                    try:
+                        unsupported_versions = cursor.fetchone()[0]
+                    finally:
+                        cursor.close()
+        except sqlite3.DatabaseError as exc:
+            raise StorageError(f"Cache doctor failed: {exc}") from exc
+        integrity = quick_check[0] if quick_check else "unavailable"
+        return {
+            "path": str(self.path),
+            "ok": integrity == "ok" and schema_exists,
+            "integrity": integrity,
+            "schema_exists": schema_exists,
+            "schema_version": SCHEMA_VERSION,
+            "unsupported_schema_entries": unsupported_versions,
+        }
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:

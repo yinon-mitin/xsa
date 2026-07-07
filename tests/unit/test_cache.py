@@ -96,6 +96,31 @@ def test_cache_negative_cache_and_clear_filters(tmp_path: Path) -> None:
     assert cache.get(provider="rdap", query_type="ip", query_value="192.0.2.1") is not None
 
 
+def test_cache_verbose_status_vacuum_and_doctor(tmp_path: Path) -> None:
+    cache = EnrichmentCache(tmp_path / "cache.sqlite3")
+    cache.set(
+        provider="dns",
+        query_type="A",
+        query_value="example.com",
+        result={"answers": ["192.0.2.1"]},
+        ttl_seconds=60,
+        source_ttl=60,
+        status="success",
+    )
+
+    status = cache.status(verbose=True)
+    assert status["groups"][0]["provider"] == "dns"
+    assert status["status_groups"] == [{"provider": "dns", "status": "success", "count": 1}]
+
+    cache.vacuum()
+    doctor = cache.doctor()
+
+    assert doctor["ok"] is True
+    assert doctor["integrity"] == "ok"
+    assert doctor["schema_exists"] is True
+    assert doctor["unsupported_schema_entries"] == 0
+
+
 def test_cache_concurrent_access(tmp_path: Path) -> None:
     cache_path = tmp_path / "cache.sqlite3"
 

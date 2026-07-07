@@ -888,11 +888,15 @@ def source_remove() -> None:
 
 
 @cache_app.command("status")
-def cache_status() -> None:
+def cache_status(
+    verbose: Annotated[
+        bool, typer.Option("--verbose", help="Include provider/status breakdown.")
+    ] = False,
+) -> None:
     """Show cache status."""
 
     try:
-        console.print_json(data=EnrichmentCache(AppConfig().cache.path).status())
+        console.print_json(data=EnrichmentCache(AppConfig().cache.path).status(verbose=verbose))
     except XsaError as exc:
         console.print(f"[red]{exc}[/red]")
         raise typer.Exit(exc.exit_code) from exc
@@ -916,3 +920,28 @@ def cache_clear(
         console.print(f"[red]{exc}[/red]")
         raise typer.Exit(exc.exit_code) from exc
     console.print(f"Deleted cache entries: {deleted}")
+
+
+@cache_app.command("vacuum")
+def cache_vacuum() -> None:
+    """Compact the local cache database."""
+
+    try:
+        EnrichmentCache(AppConfig().cache.path).vacuum()
+    except XsaError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(exc.exit_code) from exc
+    console.print("Cache vacuum complete.")
+
+
+@cache_app.command("doctor")
+def cache_doctor() -> None:
+    """Check cache database integrity and schema compatibility."""
+
+    try:
+        result = EnrichmentCache(AppConfig().cache.path).doctor()
+    except XsaError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(exc.exit_code) from exc
+    console.print_json(data=result)
+    raise typer.Exit(ExitCode.OK if result["ok"] else ExitCode.STORAGE)
