@@ -336,6 +336,8 @@ class GeoIpResult(BaseModel):
     ip: str
     country: str | None = None
     country_code: str | None = None
+    registered_country: str | None = None
+    registered_country_code: str | None = None
     region: str | None = None
     city: str | None = None
     postal_code: str | None = None
@@ -343,6 +345,8 @@ class GeoIpResult(BaseModel):
     latitude: float | None = None
     longitude: float | None = None
     accuracy_radius_km: float | None = None
+    asn: int | None = None
+    as_name: str | None = None
     provider: str
     database_version: str | None = None
     retrieved_at: datetime

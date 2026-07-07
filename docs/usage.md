@@ -37,3 +37,25 @@ xsa config build INPUT --per-server --include-sensitive --yes --output-dir /tmp/
 
 Raw exports and generated configs may contain working access credentials. Keep
 them outside the repository unless you are using sanitized fixtures.
+
+Passive network enrichment:
+
+```bash
+xsa inspect INPUT --full
+xsa inspect INPUT --enrich-dns --enrich-network
+xsa ip inspect 8.8.8.8
+```
+
+GeoIP is local-only by default. XSA does not bundle, download, or license any
+GeoIP database. To use a MaxMind-compatible database, configure local paths:
+
+```yaml
+geoip:
+  enabled: true
+  city_database: "/path/to/GeoLite2-City.mmdb"
+  asn_database: "/path/to/GeoLite2-ASN.mmdb"
+```
+
+GeoIP output is approximate IP geolocation. It is reported separately from
+subscription labels, RDAP registration country, and ASN registration country,
+and must not be treated as proof of physical server location.

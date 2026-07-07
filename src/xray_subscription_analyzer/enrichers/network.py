@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import ipaddress
+from collections.abc import Callable
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import urljoin
 
@@ -166,6 +168,96 @@ class UnavailableGeoIpProvider:
         )
 
 
+class LocalMaxMindGeoIpProvider:
+    """Local MaxMind-compatible GeoIP provider.
+
+    The optional ``maxminddb`` package and database files are never downloaded
+    automatically. Readers are opened per lookup and closed explicitly.
+    """
+
+    name = "maxmind-local"
+
+    def __init__(
+        self,
+        *,
+        city_database: Path | None,
+        asn_database: Path | None,
+        reader_factory: Callable[[Path], Any] | None = None,
+    ) -> None:
+        self.city_database = city_database
+        self.asn_database = asn_database
+        self._reader_factory = reader_factory
+
+    async def lookup_ip(self, ip: str) -> GeoIpResult:
+        retrieved_at = datetime.now(UTC)
+        if not self.city_database and not self.asn_database:
+            return GeoIpResult(
+                ip=ip,
+                provider=self.name,
+                retrieved_at=retrieved_at,
+                confidence="low",
+                error="No local GeoIP database configured.",
+            )
+        if self.city_database and not self.city_database.is_file():
+            return GeoIpResult(
+                ip=ip,
+                provider=self.name,
+                retrieved_at=retrieved_at,
+                confidence="low",
+                error="GeoIP city database not found.",
+            )
+        if self.asn_database and not self.asn_database.is_file():
+            return GeoIpResult(
+                ip=ip,
+                provider=self.name,
+                retrieved_at=retrieved_at,
+                confidence="low",
+                error="GeoIP ASN database not found.",
+            )
+        try:
+            city_data, city_version = self._lookup_database(self.city_database, ip)
+            asn_data, asn_version = self._lookup_database(self.asn_database, ip)
+        except (OSError, ValueError, ImportError) as exc:
+            return GeoIpResult(
+                ip=ip,
+                provider=self.name,
+                retrieved_at=retrieved_at,
+                confidence="low",
+                error=exc.__class__.__name__,
+            )
+        return _parse_maxmind_geoip(
+            ip,
+            city_data=city_data,
+            asn_data=asn_data,
+            database_version=city_version or asn_version,
+            provider=self.name,
+            retrieved_at=retrieved_at,
+        )
+
+    def _lookup_database(self, path: Path | None, ip: str) -> tuple[dict[str, Any], str | None]:
+        if path is None:
+            return {}, None
+        reader = self._open_reader(path)
+        try:
+            data = reader.get(ip) or {}
+            metadata = reader.metadata() if hasattr(reader, "metadata") else None
+            build_epoch = getattr(metadata, "build_epoch", None)
+            return data if isinstance(data, dict) else {}, str(build_epoch) if build_epoch else None
+        finally:
+            close = getattr(reader, "close", None)
+            if callable(close):
+                close()
+
+    def _open_reader(self, path: Path) -> Any:
+        if self._reader_factory is not None:
+            return self._reader_factory(path)
+        try:
+            import maxminddb  # type: ignore[import-not-found]
+        except ImportError as exc:
+            raise ImportError("Install optional dependency 'maxminddb' for local GeoIP.") from exc
+        return maxminddb.open_database(path)
+
+
 async def enrich_report_network(
     report: InspectReport,
     *,
@@ -182,7 +274,7 @@ async def enrich_report_network(
         max_response_bytes=config.limits.max_response_bytes,
     )
     asn_provider = TeamCymruAsnProvider()
-    geoip_provider = UnavailableGeoIpProvider()
+    geoip_provider = _geoip_provider(config)
     resolved = _endpoint_ips(report)
     results: list[EndpointInfrastructure] = []
     for endpoint, ips in resolved.items():
@@ -286,7 +378,7 @@ async def inspect_ip_network(
     )
     geoip = await _cached_geoip(
         ip,
-        provider=UnavailableGeoIpProvider(),
+        provider=_geoip_provider(config),
         cache=cache,
         config=config,
         no_cache=no_cache,
@@ -381,6 +473,59 @@ def parse_team_cymru_asn(
         retrieved_at=retrieved_at,
         confidence="medium" if asn else "low",
         evidence=rows,
+    )
+
+
+def _parse_maxmind_geoip(
+    ip: str,
+    *,
+    city_data: dict[str, Any],
+    asn_data: dict[str, Any],
+    database_version: str | None,
+    provider: str,
+    retrieved_at: datetime,
+) -> GeoIpResult:
+    country = _nested_name(city_data, "country")
+    registered_country = _nested_name(city_data, "registered_country")
+    subdivisions = city_data.get("subdivisions")
+    region = None
+    if isinstance(subdivisions, list) and subdivisions and isinstance(subdivisions[0], dict):
+        region = _name_from_record(subdivisions[0])
+    location = city_data.get("location") if isinstance(city_data.get("location"), dict) else {}
+    postal = city_data.get("postal") if isinstance(city_data.get("postal"), dict) else {}
+    city = _nested_name(city_data, "city")
+    asn = asn_data.get("autonomous_system_number")
+    return GeoIpResult(
+        ip=ip,
+        country=country,
+        country_code=_nested_code(city_data, "country"),
+        registered_country=registered_country,
+        registered_country_code=_nested_code(city_data, "registered_country"),
+        region=region,
+        city=city,
+        postal_code=_string(postal.get("code")) if isinstance(postal, dict) else None,
+        timezone=_string(location.get("time_zone")) if isinstance(location, dict) else None,
+        latitude=_float(location.get("latitude")) if isinstance(location, dict) else None,
+        longitude=_float(location.get("longitude")) if isinstance(location, dict) else None,
+        accuracy_radius_km=_float(location.get("accuracy_radius"))
+        if isinstance(location, dict)
+        else None,
+        asn=asn if isinstance(asn, int) else None,
+        as_name=_string(asn_data.get("autonomous_system_organization")),
+        provider=provider,
+        database_version=database_version,
+        retrieved_at=retrieved_at,
+        confidence="medium" if city_data or asn_data else "low",
+        error=None if city_data or asn_data else "No GeoIP record found.",
+    )
+
+
+def _geoip_provider(config: AppConfig) -> GeoIpProvider:
+    if not config.geoip.enabled:
+        return UnavailableGeoIpProvider()
+    return LocalMaxMindGeoIpProvider(
+        city_database=config.geoip.city_database,
+        asn_database=config.geoip.asn_database,
     )
 
 
@@ -639,3 +784,27 @@ def _remarks(notices: list[Any]) -> list[str]:
 
 def _string(value: Any) -> str | None:
     return value if isinstance(value, str) else None
+
+
+def _float(value: Any) -> float | None:
+    return float(value) if isinstance(value, int | float) else None
+
+
+def _nested_name(data: dict[str, Any], key: str) -> str | None:
+    record = data.get(key)
+    return _name_from_record(record) if isinstance(record, dict) else None
+
+
+def _nested_code(data: dict[str, Any], key: str) -> str | None:
+    record = data.get(key)
+    return _string(record.get("iso_code")) if isinstance(record, dict) else None
+
+
+def _name_from_record(record: dict[str, Any]) -> str | None:
+    names = record.get("names")
+    if isinstance(names, dict):
+        return _string(names.get("en")) or next(
+            (value for value in names.values() if isinstance(value, str)),
+            None,
+        )
+    return None

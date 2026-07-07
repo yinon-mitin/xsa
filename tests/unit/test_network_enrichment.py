@@ -85,6 +85,82 @@ def test_public_ip_filter_excludes_private_and_reserved() -> None:
 
 
 @pytest.mark.asyncio
+async def test_local_maxmind_geoip_provider_parses_and_closes_readers(tmp_path: Path) -> None:
+    city_path = tmp_path / "GeoLite2-City.mmdb"
+    asn_path = tmp_path / "GeoLite2-ASN.mmdb"
+    city_path.write_bytes(b"city")
+    asn_path.write_bytes(b"asn")
+    closed: list[str] = []
+
+    class Metadata:
+        build_epoch = 123456
+
+    class Reader:
+        def __init__(self, path: Path) -> None:
+            self.path = path
+
+        def get(self, _ip: str) -> dict[str, object]:
+            if self.path == city_path:
+                return {
+                    "country": {"iso_code": "US", "names": {"en": "United States"}},
+                    "registered_country": {
+                        "iso_code": "US",
+                        "names": {"en": "United States"},
+                    },
+                    "subdivisions": [{"names": {"en": "California"}}],
+                    "city": {"names": {"en": "Mountain View"}},
+                    "postal": {"code": "94043"},
+                    "location": {
+                        "time_zone": "America/Los_Angeles",
+                        "latitude": 37.4,
+                        "longitude": -122.1,
+                        "accuracy_radius": 20,
+                    },
+                }
+            return {
+                "autonomous_system_number": 15169,
+                "autonomous_system_organization": "Example ASN Org",
+            }
+
+        def metadata(self) -> Metadata:
+            return Metadata()
+
+        def close(self) -> None:
+            closed.append(self.path.name)
+
+    provider = network.LocalMaxMindGeoIpProvider(
+        city_database=city_path,
+        asn_database=asn_path,
+        reader_factory=Reader,
+    )
+
+    result = await provider.lookup_ip("8.8.8.8")
+
+    assert result.country_code == "US"
+    assert result.registered_country_code == "US"
+    assert result.city == "Mountain View"
+    assert result.timezone == "America/Los_Angeles"
+    assert result.asn == 15169
+    assert result.as_name == "Example ASN Org"
+    assert result.database_version == "123456"
+    assert result.confidence == "medium"
+    assert sorted(closed) == ["GeoLite2-ASN.mmdb", "GeoLite2-City.mmdb"]
+
+
+@pytest.mark.asyncio
+async def test_local_maxmind_geoip_provider_reports_missing_database(tmp_path: Path) -> None:
+    provider = network.LocalMaxMindGeoIpProvider(
+        city_database=tmp_path / "missing.mmdb",
+        asn_database=None,
+    )
+
+    result = await provider.lookup_ip("8.8.8.8")
+
+    assert result.error == "GeoIP city database not found."
+    assert result.confidence == "low"
+
+
+@pytest.mark.asyncio
 async def test_network_enrichment_uses_cache_and_preserves_conflicts(tmp_path: Path) -> None:
     class RegistryProvider:
         name = "registry-test"

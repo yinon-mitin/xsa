@@ -40,6 +40,14 @@ class CacheConfig(BaseModel):
     geoip_ttl_seconds: int = Field(default=604_800, ge=0)
 
 
+class GeoIpConfig(BaseModel):
+    """Local GeoIP database configuration."""
+
+    enabled: bool = False
+    city_database: Path | None = None
+    asn_database: Path | None = None
+
+
 class AppConfig(BaseModel):
     """Top-level runtime configuration."""
 
@@ -47,5 +55,6 @@ class AppConfig(BaseModel):
     limits: Limits = Field(default_factory=Limits)
     raw_exports: RawExportConfig = Field(default_factory=RawExportConfig)
     cache: CacheConfig = Field(default_factory=CacheConfig)
+    geoip: GeoIpConfig = Field(default_factory=GeoIpConfig)
     allow_private_sources: bool = False
     telemetry_enabled: bool = False
