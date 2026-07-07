@@ -120,6 +120,36 @@ async def test_share_link_export_preserves_source_item_and_reconstructs_outbound
 
 
 @pytest.mark.asyncio
+async def test_link_file_raw_export_preserves_source_lines(tmp_path: Path) -> None:
+    link_file = tmp_path / "configs.txt"
+    link_file.write_text(f"  {_share_link()}  \n# ignored\n", encoding="utf-8")
+    artifacts = await collect_source_artifacts(
+        str(link_file),
+        profile_name="generic",
+        config=AppConfig(),
+    )
+
+    result = export_source_artifacts(
+        artifacts,
+        mode=RawExportMode.ALL,
+        output_dir=tmp_path / "raw-link-file",
+        include_sensitive=True,
+        yes=True,
+        config=AppConfig(),
+    )
+
+    source_item = result.output_dir / "source-items" / "001-source-item.txt"
+    reconstructed = result.output_dir / "reconstructed-outbounds" / "001-configuration.json"
+    manifest = json.loads((result.output_dir / "manifest.json").read_text())
+
+    assert source_item.read_text(encoding="utf-8").startswith("  vless://")
+    assert source_item.read_text(encoding="utf-8").endswith("  ")
+    assert reconstructed.is_file()
+    assert len(manifest["configurations"]) == 1
+    assert manifest["configurations"][0]["fidelity"] == "reconstructed"
+
+
+@pytest.mark.asyncio
 async def test_json_export_preserves_original_outbound_values_and_order(tmp_path: Path) -> None:
     document = _xray_document()
     artifacts = await collect_source_artifacts(

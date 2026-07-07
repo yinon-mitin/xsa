@@ -7,6 +7,7 @@ import re
 from xray_subscription_analyzer.models import DetectionResult
 
 LINK_RE = re.compile(rb"\b(vless|vmess|trojan|ss|socks)://", re.IGNORECASE)
+LINE_LINK_RE = re.compile(rb"^\s*(vless|vmess|trojan|ss|socks|https?)://", re.IGNORECASE)
 BASE64_RE = re.compile(rb"^[A-Za-z0-9_\-+/=\s]+$")
 
 
@@ -19,6 +20,14 @@ def detect_payload(payload: bytes) -> DetectionResult:
         return DetectionResult(detected_type="empty", confidence=1.0, diagnostics=["empty payload"])
     if stripped[:1] in {b"{", b"["}:
         return DetectionResult(detected_type="json", confidence=0.9, diagnostics=["JSON prefix"])
+    lines = [line.strip() for line in stripped.splitlines() if line.strip()]
+    content_lines = [line for line in lines if not line.startswith(b"#")]
+    if content_lines and all(LINE_LINK_RE.match(line) for line in content_lines):
+        return DetectionResult(
+            detected_type="line_delimited_proxy_links",
+            confidence=0.98,
+            diagnostics=["one proxy link per non-comment line"],
+        )
     if LINK_RE.search(stripped):
         return DetectionResult(
             detected_type="links", confidence=0.95, diagnostics=["share-link marker"]

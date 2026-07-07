@@ -48,6 +48,16 @@ class GeoIpConfig(BaseModel):
     asn_database: Path | None = None
 
 
+class LinkFileConfig(BaseModel):
+    """Limits for line-delimited proxy-link files."""
+
+    maximum_file_size_bytes: int = Field(default=104_857_600, ge=1)
+    maximum_line_length_bytes: int = Field(default=65_536, ge=1)
+    maximum_links: int = Field(default=1_000_000, ge=1)
+    default_chunk_size: int = Field(default=1_000, ge=1)
+    max_detailed_configurations: int = Field(default=1_000, ge=0)
+
+
 class AppConfig(BaseModel):
     """Top-level runtime configuration."""
 
@@ -56,5 +66,6 @@ class AppConfig(BaseModel):
     raw_exports: RawExportConfig = Field(default_factory=RawExportConfig)
     cache: CacheConfig = Field(default_factory=CacheConfig)
     geoip: GeoIpConfig = Field(default_factory=GeoIpConfig)
+    link_files: LinkFileConfig = Field(default_factory=LinkFileConfig)
     allow_private_sources: bool = False
     telemetry_enabled: bool = False

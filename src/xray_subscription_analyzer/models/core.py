@@ -6,7 +6,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 
 class EvidenceType(StrEnum):
@@ -509,3 +509,46 @@ class InspectReport(BaseModel):
     unknown_fields: list[UnknownField] = Field(default_factory=list)
     field_diagnostics: list[FieldPreservationRecord] = Field(default_factory=list)
     field_coverage_summary: FieldCoverageSummary = Field(default_factory=FieldCoverageSummary)
+
+
+class LinkFileItem(BaseModel):
+    """One source line from a line-delimited proxy-link file."""
+
+    source_file: str
+    line_number: int
+    source_scheme: str | None = None
+    raw_line: SecretStr
+    raw_line_hash: str
+    parse_status: Literal["parsed", "unsupported", "malformed", "ignored", "duplicate"]
+    parse_error: str | None = None
+    normalized_configuration_id: str | None = None
+    duplicate_group: str | None = None
+    configuration: NormalizedConfiguration | None = None
+
+
+class DuplicateGroup(BaseModel):
+    """Duplicate relationship for source-line observations."""
+
+    kind: str
+    member_line_numbers: list[int]
+    canonical_member: int
+    evidence: list[str] = Field(default_factory=list)
+
+
+class LinkFileAnalysisResult(BaseModel):
+    """Aggregate result for one line-delimited proxy-link file."""
+
+    source_file: str
+    file_size: int
+    lines_read: int = 0
+    empty_lines: int = 0
+    comment_lines: int = 0
+    parsed_links: int = 0
+    malformed_links: int = 0
+    unsupported_links: int = 0
+    duplicate_links: int = 0
+    unique_configurations: int = 0
+    unique_endpoints: int = 0
+    items: list[LinkFileItem] = Field(default_factory=list)
+    duplicate_groups: list[DuplicateGroup] = Field(default_factory=list)
+    errors: list[str] = Field(default_factory=list)

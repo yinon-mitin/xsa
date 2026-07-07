@@ -27,6 +27,7 @@ from xray_subscription_analyzer.exporters.raw import (
     export_source_artifacts,
     inspect_permissions,
 )
+from xray_subscription_analyzer.link_files import inspect_link_file
 from xray_subscription_analyzer.logging import configure_logging, redact_value
 from xray_subscription_analyzer.pipeline import inspect_input
 from xray_subscription_analyzer.request_profiles import (
@@ -275,6 +276,126 @@ def inspect(
     console.print(f"Parsed configurations: {len(report.configurations)}")
     console.print(f"Report written: {target}")
     raise typer.Exit(ExitCode.OK)
+
+
+@app.command("inspect-links")
+def inspect_links(
+    file: Annotated[Path, typer.Argument(help="Line-delimited proxy-link file.")],
+    output_format: Annotated[
+        str,
+        typer.Option("--format", help="Report format: markdown, json, jsonl, csv, or parquet."),
+    ] = "markdown",
+    output: Annotated[Path | None, typer.Option(help="Output path.")] = None,
+    output_dir: Annotated[Path, typer.Option(help="Output directory.")] = Path("xsa-link-reports"),
+    one_report_per_link: Annotated[
+        bool, typer.Option("--one-report-per-link", help="Reserved for per-link reports.")
+    ] = False,
+    aggregate_report: Annotated[
+        bool, typer.Option("--aggregate-report", help="Write the aggregate report.")
+    ] = True,
+    export_reconstructed_outbounds: Annotated[
+        bool, typer.Option(help="Reserved for sensitive reconstructed outbound export.")
+    ] = False,
+    include_sensitive: Annotated[
+        bool, typer.Option(help="Required for future sensitive per-link exports.")
+    ] = False,
+    validate_xray: Annotated[
+        bool, typer.Option("--validate-xray", help="Reserved for Xray validation.")
+    ] = False,
+    enrich_dns: Annotated[
+        bool, typer.Option("--enrich-dns", help="Reserved for DNS enrichment.")
+    ] = False,
+    enrich_network: Annotated[
+        bool, typer.Option("--enrich-network", help="Reserved for network enrichment.")
+    ] = False,
+    check_reachability: Annotated[
+        bool, typer.Option("--check-reachability", help="Reserved for active reachability checks.")
+    ] = False,
+    check_latency: Annotated[
+        bool, typer.Option("--check-latency", help="Reserved for active latency checks.")
+    ] = False,
+    check_proxy: Annotated[
+        bool, typer.Option("--check-proxy", help="Reserved for protocol-aware proxy checks.")
+    ] = False,
+    authorized: Annotated[
+        bool, typer.Option("--authorized", help="Confirm authorization for active checks.")
+    ] = False,
+    deduplicate: Annotated[
+        bool, typer.Option("--deduplicate/--no-deduplicate", help="Mark duplicate relationships.")
+    ] = True,
+    keep_duplicates: Annotated[
+        bool,
+        typer.Option("--keep-duplicates/--drop-duplicates", help="Retain duplicate observations."),
+    ] = True,
+    chunk_size: Annotated[int | None, typer.Option(help="Streaming chunk size hint.")] = None,
+    max_concurrency: Annotated[int, typer.Option(help="Reserved concurrency limit.")] = 4,
+    continue_on_error: Annotated[
+        bool,
+        typer.Option(
+            "--continue-on-error/--no-continue-on-error", help="Continue after bad lines."
+        ),
+    ] = True,
+    fail_fast: Annotated[
+        bool, typer.Option("--fail-fast", help="Abort on first malformed line.")
+    ] = False,
+    max_detailed_configurations: Annotated[
+        int | None, typer.Option("--max-detailed-configurations", help="Markdown detail limit.")
+    ] = None,
+) -> None:
+    """Analyze a local file containing one proxy link per line."""
+
+    active_requested = check_reachability or check_latency or check_proxy
+    if active_requested and not authorized:
+        console.print("[red]Active checks require --authorized.[/red]")
+        raise typer.Exit(ExitCode.USAGE)
+    if export_reconstructed_outbounds and not include_sensitive:
+        console.print("[red]Sensitive exports require --include-sensitive.[/red]")
+        raise typer.Exit(ExitCode.SECURITY)
+    if output_format not in {"markdown", "json", "jsonl", "csv", "parquet"}:
+        console.print("[red]Unsupported inspect-links output format.[/red]")
+        raise typer.Exit(ExitCode.USAGE)
+    if one_report_per_link:
+        console.print(
+            "[yellow]Per-link reports are not implemented; writing aggregate output.[/yellow]"
+        )
+    if not aggregate_report:
+        console.print("[yellow]Aggregate output remains enabled for this command.[/yellow]")
+    if validate_xray or enrich_dns or enrich_network or active_requested or max_concurrency != 4:
+        console.print(
+            "[yellow]Validation, enrichment, and active checks for inspect-links are planned "
+            "after the streaming parser slice; parsing/reporting will still run.[/yellow]"
+        )
+    suffix = {
+        "markdown": "md",
+        "json": "json",
+        "jsonl": "jsonl",
+        "csv": "csv",
+        "parquet": "parquet",
+    }[output_format]
+    target = output or output_dir / f"{file.stem}-links.{suffix}"
+    try:
+        result = inspect_link_file(
+            file,
+            config=AppConfig(),
+            output=target,
+            output_format=output_format,
+            deduplicate=deduplicate,
+            keep_duplicates=keep_duplicates,
+            continue_on_error=continue_on_error,
+            fail_fast=fail_fast,
+            chunk_size=chunk_size,
+            max_detailed_configurations=max_detailed_configurations,
+        )
+    except XsaError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(exc.exit_code) from exc
+    console.print(f"Input file: {file}")
+    console.print(f"Parsed links: {result.parsed_links}")
+    console.print(f"Malformed links: {result.malformed_links}")
+    console.print(f"Unsupported links: {result.unsupported_links}")
+    console.print(f"Duplicate links: {result.duplicate_links}")
+    console.print(f"Report written: {target}")
+    raise typer.Exit(ExitCode.OK if result.malformed_links == 0 else ExitCode.PARSE)
 
 
 def _collect_inspect_inputs(

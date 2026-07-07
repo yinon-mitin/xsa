@@ -25,6 +25,8 @@ from xray_subscription_analyzer.parsers.xray_json import PROXY_PROTOCOLS
 from xray_subscription_analyzer.pipeline import _profile_headers
 from xray_subscription_analyzer.sources import classify_input, load_local_payload
 
+LINK_FILE_SCHEMES = {"vless", "vmess", "trojan", "ss", "socks", "http", "https"}
+
 
 @dataclass(frozen=True)
 class SourceItemArtifact:
@@ -86,7 +88,8 @@ async def collect_source_artifacts(
     response_format = detect_payload(payload).detected_type
     decoded_payload, stages = maybe_decode_base64(payload, limits=config.limits)
     final_format = detect_payload(decoded_payload).detected_type
-    items, client_config, globals_ = _extract_items(decoded_payload)
+    extraction_payload = decoded_payload if stages else payload
+    items, client_config, globals_ = _extract_items(extraction_payload)
     return SourceArtifacts(
         source=source,
         payload=payload,
@@ -111,8 +114,26 @@ def _extract_items(payload: bytes) -> tuple[list[SourceItemArtifact], Any | None
             raise ParsingError(f"JSON payload could not be parsed for raw export: {exc}") from exc
         return _json_items(document)
 
+    line_items = _line_link_items(text)
+    if line_items:
+        return line_items, None, {}
     links = split_share_links(text)
     return [_link_item(index, link) for index, link in enumerate(links, start=1)], None, {}
+
+
+def _line_link_items(text: str) -> list[SourceItemArtifact]:
+    items: list[SourceItemArtifact] = []
+    saw_line_link = False
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        parsed = urlsplit(stripped)
+        if parsed.scheme.lower() not in LINK_FILE_SCHEMES:
+            return []
+        saw_line_link = True
+        items.append(_link_item(len(items) + 1, stripped, source_text=line))
+    return items if saw_line_link else []
 
 
 def _json_items(document: Any) -> tuple[list[SourceItemArtifact], Any | None, dict[str, Any]]:
@@ -165,13 +186,13 @@ def _json_items(document: Any) -> tuple[list[SourceItemArtifact], Any | None, di
     return items, document if isinstance(document, dict | list) else None, globals_
 
 
-def _link_item(index: int, link: str) -> SourceItemArtifact:
+def _link_item(index: int, link: str, *, source_text: str | None = None) -> SourceItemArtifact:
     parsed = urlsplit(link)
     display_name = unquote(parsed.fragment) if parsed.fragment else None
     return SourceItemArtifact(
         index=index,
         source_format=f"{parsed.scheme.lower()}_uri",
-        text=link,
+        text=source_text if source_text is not None else link,
         display_name=display_name,
         reconstructed_outbound=reconstruct_outbound_from_share_link(link, index=index),
         fidelity=ExportFidelity.SOURCE_ITEM_ORIGINAL,
@@ -191,6 +212,8 @@ def reconstruct_outbound_from_share_link(link: str, *, index: int) -> dict[str, 
         return _vmess_outbound(parsed, index)
     if scheme == "ss":
         return _shadowsocks_outbound(parsed, index)
+    if scheme in {"socks", "http", "https"}:
+        return _simple_proxy_outbound(parsed, index, scheme=scheme)
     return {"protocol": scheme or "unsupported", "tag": f"proxy-{index:03d}"}
 
 
@@ -300,6 +323,30 @@ def _shadowsocks_outbound(parsed: Any, index: int) -> dict[str, Any]:
             "servers": [{"address": host, "port": port, "method": method, "password": password}]
         },
         stream_settings={"network": "tcp", "security": "none"},
+    )
+
+
+def _simple_proxy_outbound(parsed: Any, index: int, *, scheme: str) -> dict[str, Any]:
+    protocol = "socks" if scheme == "socks" else "http"
+    security = "tls" if scheme == "https" else "none"
+    settings_key = "servers"
+    server = {
+        "address": parsed.hostname,
+        "port": parsed.port,
+        "users": [],
+    }
+    if parsed.username or parsed.password:
+        server["users"] = [
+            {
+                "user": unquote(parsed.username or ""),
+                "pass": unquote(parsed.password or ""),
+            }
+        ]
+    return _proxy_outbound(
+        protocol=protocol,
+        tag=_tag(parsed, index),
+        settings={settings_key: [server]},
+        stream_settings={"network": "tcp", "security": security},
     )
 
 
