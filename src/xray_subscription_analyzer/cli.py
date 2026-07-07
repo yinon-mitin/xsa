@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
+import tempfile
 from pathlib import Path
 from typing import Annotated
 
@@ -30,6 +31,11 @@ from xray_subscription_analyzer.exporters.raw import (
 )
 from xray_subscription_analyzer.link_files import inspect_link_file
 from xray_subscription_analyzer.logging import configure_logging, redact_value
+from xray_subscription_analyzer.models import (
+    ProtocolValidationResult,
+    ValidationContext,
+    ValidatorAvailability,
+)
 from xray_subscription_analyzer.pipeline import inspect_input
 from xray_subscription_analyzer.request_profiles import (
     get_profile,
@@ -38,6 +44,10 @@ from xray_subscription_analyzer.request_profiles import (
     profile_warnings,
 )
 from xray_subscription_analyzer.storage.cache import EnrichmentCache
+from xray_subscription_analyzer.validators.protocol import (
+    ValidatorRegistry,
+    validate_configurations,
+)
 from xray_subscription_analyzer.validators.xray import configured_binaries, validate_config_file
 
 app = typer.Typer(
@@ -54,6 +64,7 @@ endpoint_app = typer.Typer(help="Run authorized endpoint checks.", no_args_is_he
 raw_app = typer.Typer(help="Export protected source artifacts.", no_args_is_help=True)
 config_app = typer.Typer(help="Build generated Xray client configs.", no_args_is_help=True)
 hysteria2_app = typer.Typer(help="Export and validate Hysteria 2 configs.", no_args_is_help=True)
+validator_app = typer.Typer(help="Inspect protocol validators.", no_args_is_help=True)
 app.add_typer(profile_app, name="profile")
 app.add_typer(cache_app, name="cache")
 app.add_typer(source_app, name="source")
@@ -63,6 +74,7 @@ app.add_typer(endpoint_app, name="endpoint")
 app.add_typer(raw_app, name="raw")
 app.add_typer(config_app, name="config")
 app.add_typer(hysteria2_app, name="hysteria2")
+app.add_typer(validator_app, name="validator")
 console = Console()
 
 
@@ -172,6 +184,10 @@ def inspect(
         bool,
         typer.Option("--allow-stale-cache", help="Use stale cache entries when available."),
     ] = False,
+    validate_protocols: Annotated[
+        bool,
+        typer.Option("--validate", help="Run compatible static protocol validators."),
+    ] = False,
 ) -> None:
     """Create one isolated report from one input."""
 
@@ -222,6 +238,7 @@ def inspect(
                 enrich_network=enrich_network,
                 check_reachability=check_reachability or check_latency,
                 latency_samples=latency_samples if check_latency else 1,
+                validate_protocols=validate_protocols,
             )
         )
     input_value = all_inputs[0]
@@ -246,6 +263,7 @@ def inspect(
                 enrich_network=enrich_network,
                 check_reachability=check_reachability or check_latency,
                 latency_samples=latency_samples if check_latency else 1,
+                validate_protocols=validate_protocols,
             )
         )
     except XsaError as exc:
@@ -304,6 +322,9 @@ def inspect_links(
     ] = False,
     validate_xray: Annotated[
         bool, typer.Option("--validate-xray", help="Reserved for Xray validation.")
+    ] = False,
+    validate_protocols: Annotated[
+        bool, typer.Option("--validate", help="Run compatible static protocol validators.")
     ] = False,
     enrich_dns: Annotated[
         bool, typer.Option("--enrich-dns", help="Reserved for DNS enrichment.")
@@ -389,6 +410,7 @@ def inspect_links(
             chunk_size=chunk_size,
             max_detailed_configurations=max_detailed_configurations,
             validate_xray=validate_xray,
+            validate_protocols=validate_protocols,
         )
     except XsaError as exc:
         console.print(f"[red]{exc}[/red]")
@@ -441,6 +463,7 @@ def _run_batch_inspect(
     enrich_network: bool,
     check_reachability: bool,
     latency_samples: int,
+    validate_protocols: bool,
 ) -> int:
     try:
         batch = asyncio.run(
@@ -463,6 +486,7 @@ def _run_batch_inspect(
                 enrich_network=enrich_network,
                 check_reachability=check_reachability,
                 latency_samples=latency_samples,
+                validate_protocols=validate_protocols,
             )
         )
     except XsaError as exc:
@@ -712,22 +736,86 @@ def hysteria2_export(
 
 @app.command()
 def validate(
-    input_value: Annotated[str, typer.Argument(help="Generated Xray config path.")],
+    input_value: Annotated[str, typer.Argument(help="Authorized input or generated config path.")],
+    protocol: Annotated[
+        str | None,
+        typer.Option("--protocol", help="Restrict validation to one protocol."),
+    ] = None,
     xray_binary: Annotated[
         list[Path] | None,
         typer.Option("--xray-binary", help="Xray binary path. Can be supplied multiple times."),
     ] = None,
+    hysteria_binary: Annotated[
+        list[Path] | None,
+        typer.Option(
+            "--hysteria-binary", help="Official Hysteria binary path. Can be supplied repeatedly."
+        ),
+    ] = None,
 ) -> None:
-    """Validate an existing Xray config file with configured Xray binaries."""
+    """Validate configurations with compatible protocol validators."""
 
-    path = Path(input_value)
-    binaries = configured_binaries(xray_binary)
-    if not binaries:
-        console.print("[yellow]No Xray binary configured or found; validation untested.[/yellow]")
+    if protocol == "xray-config":
+        path = Path(input_value)
+        binaries = configured_binaries(xray_binary)
+        if not binaries:
+            console.print(
+                "[yellow]No Xray binary configured or found; validation untested.[/yellow]"
+            )
+            raise typer.Exit(ExitCode.VALIDATE)
+        xray_results = validate_config_file(path, binaries=binaries)
+        console.print_json(data=[item.__dict__ for item in xray_results])
+        raise typer.Exit(
+            ExitCode.OK if all(item.valid for item in xray_results) else ExitCode.VALIDATE
+        )
+    try:
+        results = asyncio.run(
+            _validate_input_with_registry(
+                input_value,
+                protocol=protocol,
+                hysteria_binary=hysteria_binary,
+            )
+        )
+    except XsaError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(exc.exit_code) from exc
+    console.print_json(data=[item.model_dump(mode="json") for item in results])
+    if not results:
         raise typer.Exit(ExitCode.VALIDATE)
-    results = validate_config_file(path, binaries=binaries)
-    console.print_json(data=[item.__dict__ for item in results])
-    raise typer.Exit(ExitCode.OK if all(item.valid for item in results) else ExitCode.VALIDATE)
+    raise typer.Exit(
+        ExitCode.OK if all(item.state == "valid" for item in results) else ExitCode.VALIDATE
+    )
+
+
+@validator_app.command("list")
+def validator_list() -> None:
+    """List protocol validators and local availability."""
+
+    registry = ValidatorRegistry(config=AppConfig())
+    rows = asyncio.run(_detect_validators(registry))
+    table = Table(title="Protocol Validators")
+    table.add_column("Protocol")
+    table.add_column("Validator")
+    table.add_column("Status")
+    table.add_column("Version")
+    table.add_column("Binary")
+    for row in rows:
+        table.add_row(
+            row.protocol,
+            row.name,
+            row.status,
+            row.version or "unavailable",
+            row.binary or "unavailable",
+        )
+    console.print(table)
+
+
+@validator_app.command("doctor")
+def validator_doctor() -> None:
+    """Print protocol validator diagnostics as JSON."""
+
+    registry = ValidatorRegistry(config=AppConfig())
+    rows = asyncio.run(_detect_validators(registry))
+    console.print_json(data=[row.model_dump(mode="json") for row in rows])
 
 
 def _run_one_raw_export(
@@ -761,6 +849,35 @@ def _run_one_raw_export(
         yes=yes,
         force=force,
         config=AppConfig(),
+    )
+
+
+async def _detect_validators(registry: ValidatorRegistry) -> list[ValidatorAvailability]:
+    return [await validator.detect() for validator in registry.all_validators()]
+
+
+async def _validate_input_with_registry(
+    input_value: str,
+    *,
+    protocol: str | None,
+    hysteria_binary: list[Path] | None,
+) -> list[ProtocolValidationResult]:
+    config = AppConfig()
+    with tempfile.TemporaryDirectory(prefix="xsa-validate-") as directory_name:
+        output = Path(directory_name) / "inspect.json"
+        report = await inspect_input(
+            input_value,
+            profile_name="generic",
+            output=output,
+            output_format="json",
+            config=config,
+        )
+    registry = ValidatorRegistry(config=config, hysteria2_binary_paths=hysteria_binary)
+    return await validate_configurations(
+        report.configurations,
+        registry=registry,
+        protocol=protocol,
+        context=ValidationContext(timeout_seconds=config.validators.hysteria2.timeout_seconds),
     )
 
 

@@ -263,14 +263,20 @@ def _hysteria2_reconstructed_config(parsed: Any, index: int) -> dict[str, Any]:
     if tls:
         config["tls"] = tls
     if "obfs" in query or "obfs-password" in query:
-        config["obfs"] = _drop_none(
+        obfs_type = query.get("obfs")
+        obfs = _drop_none({"type": obfs_type})
+        selector = _drop_none(
             {
-                "type": query.get("obfs"),
                 "password": query.get("obfs-password"),
                 "minPacketSize": _int_or_original(query.get("minPacketSize")),
                 "maxPacketSize": _int_or_original(query.get("maxPacketSize")),
             }
         )
+        if obfs_type and selector:
+            obfs[obfs_type] = selector
+        elif selector:
+            obfs["parameters"] = selector
+        config["obfs"] = obfs
     if "fastOpen" in query:
         config["fastOpen"] = _bool_or_original(query.get("fastOpen"))
     if "lazy" in query:

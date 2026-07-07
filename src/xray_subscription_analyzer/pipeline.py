@@ -41,6 +41,10 @@ from xray_subscription_analyzer.parsers.xray_json import (
 from xray_subscription_analyzer.request_profiles import get_profile, profile_warnings
 from xray_subscription_analyzer.sources import classify_input, load_local_payload
 from xray_subscription_analyzer.storage.cache import EnrichmentCache
+from xray_subscription_analyzer.validators.protocol import (
+    ValidatorRegistry,
+    validate_configurations,
+)
 
 
 async def inspect_input(
@@ -62,6 +66,8 @@ async def inspect_input(
     enrich_network: bool = False,
     check_reachability: bool = False,
     latency_samples: int = 1,
+    validate_protocols: bool = False,
+    validation_protocol: str | None = None,
 ) -> InspectReport:
     """Run the inspect pipeline and write one report."""
 
@@ -140,6 +146,12 @@ async def inspect_input(
             report,
             samples=max(1, latency_samples),
             timeout=config.limits.request_timeout_seconds,
+        )
+    if validate_protocols:
+        report.validation = await validate_configurations(
+            report.configurations,
+            registry=ValidatorRegistry(config=config),
+            protocol=validation_protocol,
         )
     write_report(report, output=output, output_format=output_format)
     if strict_preservation and has_dropped_fields(report.field_diagnostics):

@@ -11,8 +11,10 @@ from xray_subscription_analyzer.artifacts import collect_source_artifacts
 from xray_subscription_analyzer.cli import app
 from xray_subscription_analyzer.config import AppConfig
 from xray_subscription_analyzer.detectors.formats import detect_payload
+from xray_subscription_analyzer.errors import SensitiveExportError, StorageError
+from xray_subscription_analyzer.exporters.hysteria2 import export_hysteria2_configs
 from xray_subscription_analyzer.exporters.raw import RawExportMode, export_source_artifacts
-from xray_subscription_analyzer.link_files import inspect_link_file
+from xray_subscription_analyzer.link_files import inspect_link_file, parse_link_file
 from xray_subscription_analyzer.logging import redact_value
 from xray_subscription_analyzer.parsers.share_links import (
     parse_hysteria2_client_config,
@@ -75,6 +77,45 @@ def test_parse_hysteria2_default_port_and_alias() -> None:
     assert parsed.connection.port == 443
 
 
+@pytest.mark.parametrize(
+    ("link", "host", "port", "multi_port"),
+    [
+        ("hysteria2://p@192.0.2.10:8443/#IPv4", "192.0.2.10", 8443, None),
+        ("hy2://p@[2001:db8::1]:443/#IPv6", "2001:db8::1", 443, None),
+        (
+            "hy2://p@xn--bcher-kva.example/?sni=xn--bcher-kva.example#IDN",
+            "xn--bcher-kva.example",
+            443,
+            None,
+        ),
+        ("hy2://p@example.com:443,5000-5002/#Ports", "example.com", 443, "443,5000-5002"),
+    ],
+)
+def test_parse_hysteria2_endpoint_variants(
+    link: str,
+    host: str,
+    port: int,
+    multi_port: str | None,
+) -> None:
+    parsed = parse_hysteria2_link(link)
+
+    assert parsed.hysteria2 is not None
+    assert parsed.hysteria2.host == host
+    assert parsed.hysteria2.port == port
+    assert parsed.hysteria2.multi_port == multi_port
+
+
+def test_parse_hysteria2_empty_and_encoded_auth() -> None:
+    empty = parse_hysteria2_link("hy2://@example.com/?sni=front.example.com")
+    encoded = parse_hysteria2_link("hy2://user%40name%3Apa%25ss@example.com/")
+
+    assert empty.hysteria2 is not None
+    assert empty.hysteria2.auth is None
+    assert encoded.hysteria2 is not None
+    assert encoded.hysteria2.auth is not None
+    assert encoded.hysteria2.auth.get_secret_value() == "user@name:pa%ss"
+
+
 def test_parse_hysteria2_client_yaml_shape() -> None:
     config = {
         "server": "edge.example.com:443",
@@ -84,14 +125,14 @@ def test_parse_hysteria2_client_yaml_shape() -> None:
             "insecure": False,
             "clientKey": "fixtures/client-key.pem",
         },
-        "obfs": {"type": "gecko", "password": "obfs-secret"},
+        "obfs": {"type": "gecko", "gecko": {"password": "obfs-secret", "minPacketSize": 512}},
         "quic": {
             "initStreamReceiveWindow": 1024,
             "maxStreamReceiveWindow": 2048,
             "disablePathMTUDiscovery": True,
             "sockopts": {"bindInterface": "utun0"},
         },
-        "congestion": {"type": "bbr", "bbr": {"profile": "mobile"}},
+        "congestion": {"type": "bbr", "bbrProfile": "mobile"},
         "bandwidth": {"up": "100 mbps", "down": "1gbps"},
         "fastOpen": False,
         "lazy": True,
@@ -108,6 +149,8 @@ def test_parse_hysteria2_client_yaml_shape() -> None:
     assert parsed.hysteria2 is not None
     assert parsed.hysteria2.quic is not None
     assert parsed.hysteria2.quic.sockopts == {"bindInterface": "utun0"}
+    assert parsed.hysteria2.obfuscation is not None
+    assert parsed.hysteria2.obfuscation.min_packet_size == 512
     assert parsed.hysteria2.congestion is not None
     assert parsed.hysteria2.congestion.bbr_profile == "mobile"
     assert parsed.hysteria2.local_modes["socks5"]["password"] == "[REDACTED]"  # noqa: S105
@@ -131,6 +174,16 @@ def test_line_file_accepts_hysteria2_and_skips_xray_validation(tmp_path: Path) -
     assert item.configuration.hysteria2 is not None
     assert item.validation[0]["status"] == "unsupported_validator"
     assert item.validation[0]["validator"] == "xray"
+
+
+def test_line_file_rejects_invalid_hysteria2_port_range(tmp_path: Path) -> None:
+    path = tmp_path / "links.txt"
+    path.write_text("hy2://password@example.com:6000-5000/#bad\n", encoding="utf-8")
+
+    result = parse_link_file(path, config=AppConfig())
+
+    assert result.malformed_links == 1
+    assert result.items[0].parse_error == "invalid_port_range"
 
 
 def test_line_file_report_has_hysteria_sections_without_xray_sections(tmp_path: Path) -> None:
@@ -214,7 +267,7 @@ async def test_hysteria2_raw_export_preserves_source_and_reconstructs_config(
     assert payload["_xsa_export_metadata"]["fidelity"] == "reconstructed"
     assert payload["server"] == "example.net:443,5000-6000"
     assert payload["auth"] == "user:pass"
-    assert payload["obfs"]["password"] == "secret"  # noqa: S105
+    assert payload["obfs"]["salamander"]["password"] == "secret"  # noqa: S105
     assert manifest["configurations"][0]["fidelity"] == "reconstructed"
     assert "example.net" not in "".join(path.name for path in result.files)
 
@@ -256,3 +309,176 @@ def test_hysteria2_export_cli_writes_reconstructed_yaml(tmp_path: Path) -> None:
     assert manifest["configurations"][0]["fidelity"] == "reconstructed"
     assert payload["_xsa_export_metadata"]["fidelity"] == "reconstructed"
     assert payload["auth"] == "user:pass"
+
+
+@pytest.mark.asyncio
+async def test_hysteria2_export_safeguards(tmp_path: Path) -> None:
+    artifacts = await collect_source_artifacts(
+        _hy2_link(),
+        profile_name="generic",
+        config=AppConfig(),
+    )
+
+    with pytest.raises(SensitiveExportError):
+        export_hysteria2_configs(
+            artifacts,
+            output_dir=tmp_path / "no-sensitive",
+            output_format="yaml",
+            include_sensitive=False,
+            yes=True,
+            force=False,
+            config=AppConfig(),
+        )
+    with pytest.raises(SensitiveExportError):
+        export_hysteria2_configs(
+            artifacts,
+            output_dir=tmp_path / "no-yes",
+            output_format="yaml",
+            include_sensitive=True,
+            yes=False,
+            force=False,
+            config=AppConfig(),
+        )
+    with pytest.raises(StorageError):
+        export_hysteria2_configs(
+            artifacts,
+            output_dir=tmp_path / "bad-format",
+            output_format="json",
+            include_sensitive=True,
+            yes=True,
+            force=False,
+            config=AppConfig(),
+        )
+
+
+@pytest.mark.asyncio
+async def test_hysteria2_export_overwrite_force_and_symlink(tmp_path: Path) -> None:
+    artifacts = await collect_source_artifacts(
+        _hy2_link(),
+        profile_name="generic",
+        config=AppConfig(),
+    )
+    output_dir = tmp_path / "hy2"
+    output_dir.mkdir()
+    (output_dir / "stale.txt").write_text("stale", encoding="utf-8")
+    stale_dir = output_dir / "old"
+    stale_dir.mkdir()
+    (stale_dir / "nested.txt").write_text("nested", encoding="utf-8")
+
+    with pytest.raises(StorageError):
+        export_hysteria2_configs(
+            artifacts,
+            output_dir=output_dir,
+            output_format="yaml",
+            include_sensitive=True,
+            yes=True,
+            force=False,
+            config=AppConfig(),
+        )
+    result = export_hysteria2_configs(
+        artifacts,
+        output_dir=output_dir,
+        output_format="yaml",
+        include_sensitive=True,
+        yes=True,
+        force=True,
+        config=AppConfig(),
+    )
+    assert not (output_dir / "stale.txt").exists()
+    assert not stale_dir.exists()
+    assert result.manifest_path.is_file()
+
+    with pytest.raises(StorageError):
+        export_hysteria2_configs(
+            artifacts,
+            output_dir=output_dir,
+            output_format="yaml",
+            include_sensitive=True,
+            yes=True,
+            force=False,
+            config=AppConfig(),
+        )
+
+    symlink_dir = tmp_path / "link"
+    symlink_dir.symlink_to(output_dir, target_is_directory=True)
+    with pytest.raises(StorageError):
+        export_hysteria2_configs(
+            artifacts,
+            output_dir=symlink_dir,
+            output_format="yaml",
+            include_sensitive=True,
+            yes=True,
+            force=True,
+            config=AppConfig(),
+        )
+
+
+@pytest.mark.asyncio
+async def test_hysteria2_export_refuses_symlinked_file_and_cleans_temp(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    artifacts = await collect_source_artifacts(
+        _hy2_link(),
+        profile_name="generic",
+        config=AppConfig(),
+    )
+    output_dir = tmp_path / "hy2"
+    output_dir.mkdir()
+    target = output_dir / "target.yaml"
+    target.write_text("target", encoding="utf-8")
+    (output_dir / "001-hysteria2-client.yaml").symlink_to(target)
+
+    with pytest.raises(StorageError):
+        export_hysteria2_configs(
+            artifacts,
+            output_dir=output_dir,
+            output_format="yaml",
+            include_sensitive=True,
+            yes=True,
+            force=True,
+            config=AppConfig(),
+        )
+
+    clean_dir = tmp_path / "cleanup"
+
+    def fail_replace(_source: Path, _target: Path) -> None:
+        raise OSError("replace failed")
+
+    monkeypatch.setattr("os.replace", fail_replace)
+    with pytest.raises(OSError, match="replace failed"):
+        export_hysteria2_configs(
+            artifacts,
+            output_dir=clean_dir,
+            output_format="yaml",
+            include_sensitive=True,
+            yes=True,
+            force=False,
+            config=AppConfig(),
+        )
+    assert not list(clean_dir.glob(".*.tmp"))
+
+
+@pytest.mark.asyncio
+async def test_hysteria2_export_with_no_hysteria_items_writes_empty_manifest(
+    tmp_path: Path,
+) -> None:
+    artifacts = await collect_source_artifacts(
+        "vless://11111111-1111-4111-8111-111111111111@example.com:443?type=tcp#VLESS",
+        profile_name="generic",
+        config=AppConfig(),
+    )
+
+    result = export_hysteria2_configs(
+        artifacts,
+        output_dir=tmp_path / "empty",
+        output_format="yaml",
+        include_sensitive=True,
+        yes=True,
+        force=False,
+        config=AppConfig(),
+    )
+
+    manifest = json.loads(result.manifest_path.read_text(encoding="utf-8"))
+    assert manifest["configurations"] == []
+    assert len(result.files) == 1

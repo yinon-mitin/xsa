@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import csv
 import hashlib
 import json
@@ -33,6 +34,7 @@ from xray_subscription_analyzer.models import (
     ParsedConfiguration,
     Provenance,
     StreamSettings,
+    ValidationContext,
 )
 from xray_subscription_analyzer.normalizers.configurations import normalize_configurations
 from xray_subscription_analyzer.parsers.share_links import (
@@ -43,6 +45,7 @@ from xray_subscription_analyzer.parsers.share_links import (
     parse_vless_link,
     parse_vmess_link,
 )
+from xray_subscription_analyzer.validators.protocol import ValidatorRegistry
 from xray_subscription_analyzer.validators.xray import (
     XrayBinary,
     configured_binaries,
@@ -74,6 +77,7 @@ def inspect_link_file(
     chunk_size: int | None = None,
     max_detailed_configurations: int | None = None,
     validate_xray: bool = False,
+    validate_protocols: bool = False,
     xray_binaries: list[XrayBinary] | None = None,
 ) -> LinkFileAnalysisResult:
     """Analyze a line-delimited proxy-link file and optionally write a report."""
@@ -92,6 +96,8 @@ def inspect_link_file(
             result,
             binaries=configured_binaries() if xray_binaries is None else xray_binaries,
         )
+    if validate_protocols:
+        validate_link_file_items_protocol(result, config=config)
     if not keep_duplicates:
         result.errors.append("Duplicate observations were marked; source lines were retained.")
     result.unique_configurations = len(
@@ -538,6 +544,27 @@ def validate_link_file_items(
                     "error": exc.__class__.__name__,
                 }
             ]
+
+
+def validate_link_file_items_protocol(
+    result: LinkFileAnalysisResult,
+    *,
+    config: AppConfig,
+) -> None:
+    """Validate parsed link-file items through the protocol validator registry."""
+
+    registry = ValidatorRegistry(config=config)
+    for item in result.items:
+        if item.configuration is None or item.parse_status not in {"parsed", "duplicate"}:
+            continue
+        validator = registry.get_for_protocol(item.configuration.connection.protocol)
+        if validator is None:
+            item.validation = [{"status": "validator_unsupported", "valid": None}]
+            continue
+        validation = asyncio.run(
+            validator.validate(item.configuration, context=ValidationContext())
+        )
+        item.validation = [validation.model_dump(mode="json")]
 
 
 def _parse_supported_link(

@@ -242,9 +242,11 @@ class Hysteria2TlsSettings(BaseModel):
 
     sni: str | None = None
     insecure: bool | None = None
+    pin_sha256: SecretStr | None = None
     pin_sha256_present: bool | None = None
     ca_present: bool | None = None
     client_certificate_present: bool | None = None
+    client_key: SecretStr | None = None
     client_key_present: bool | None = None
     source_faithful: dict[str, Any] = Field(default_factory=dict)
     unknown_fields: dict[str, Any] = Field(default_factory=dict)
@@ -254,6 +256,7 @@ class Hysteria2ObfuscationSettings(BaseModel):
     """Hysteria 2 QUIC obfuscation settings."""
 
     type: str | None = None
+    password: SecretStr | None = None
     password_present: bool | None = None
     min_packet_size: int | None = None
     max_packet_size: int | None = None
@@ -532,6 +535,58 @@ class ReachabilityResult(BaseModel):
     checked_at: datetime
 
 
+class ValidatorAvailability(BaseModel):
+    """Detected protocol validator availability."""
+
+    protocol: str
+    name: str
+    available: bool
+    binary: str | None = None
+    label: str | None = None
+    version: str | None = None
+    status: Literal["available", "validator_missing", "validator_unsupported", "error"]
+    error: str | None = None
+
+
+class ValidationContext(BaseModel):
+    """Protocol validation execution context."""
+
+    timeout_seconds: float = 10.0
+
+
+class ProtocolValidationResult(BaseModel):
+    """Protocol-neutral static validation result."""
+
+    protocol: str
+    validator: str
+    state: Literal[
+        "not_requested",
+        "validator_missing",
+        "validator_unsupported",
+        "version_unsupported",
+        "valid",
+        "invalid",
+        "timeout",
+        "execution_failed",
+        "indeterminate",
+    ]
+    valid: bool | None = None
+    binary: str | None = None
+    binary_label: str | None = None
+    version: str | None = None
+    duration_ms: float | None = None
+    diagnostic_category: str | None = None
+    stdout: str = ""
+    stderr: str = ""
+    checked_at: datetime | None = None
+    generated_config_label: Literal[
+        "generated_unvalidated",
+        "generated_validated",
+        "generated_validation_unavailable",
+    ] = "generated_unvalidated"
+    error: str | None = None
+
+
 class RoutingRule(BaseModel):
     """Source-faithful routing rule with stable order."""
 
@@ -623,6 +678,7 @@ class InspectReport(BaseModel):
     dns_enrichment: list[DnsEnrichment] = Field(default_factory=list)
     endpoint_infrastructure: list[EndpointInfrastructure] = Field(default_factory=list)
     reachability: list[ReachabilityResult] = Field(default_factory=list)
+    validation: list[ProtocolValidationResult] = Field(default_factory=list)
     findings: list[AnalysisFinding] = Field(default_factory=list)
     unknown_fields: list[UnknownField] = Field(default_factory=list)
     field_diagnostics: list[FieldPreservationRecord] = Field(default_factory=list)

@@ -736,9 +736,11 @@ def _hysteria2_tls(query: dict[str, str]) -> Hysteria2TlsSettings | None:
     return Hysteria2TlsSettings(
         sni=query.get("sni"),
         insecure=_bool_or_none(query.get("insecure")),
+        pin_sha256=SecretStr(query["pinSHA256"]) if query.get("pinSHA256") else None,
         pin_sha256_present=bool(query.get("pinSHA256")),
         ca_present=bool(query.get("ca")),
         client_certificate_present=bool(query.get("clientCertificate")),
+        client_key=SecretStr(query["clientKey"]) if query.get("clientKey") else None,
         client_key_present=bool(query.get("clientKey")),
         source_faithful=source,
     )
@@ -754,6 +756,7 @@ def _hysteria2_obfuscation(query: dict[str, str]) -> Hysteria2ObfuscationSetting
     )
     return Hysteria2ObfuscationSettings(
         type=query.get("obfs"),
+        password=SecretStr(query["obfs-password"]) if query.get("obfs-password") else None,
         password_present=bool(query.get("obfs-password")),
         min_packet_size=_int_or_none(query.get("minPacketSize")),
         max_packet_size=_int_or_none(query.get("maxPacketSize")),
@@ -892,9 +895,15 @@ def _hysteria2_tls_from_config(document: dict[str, Any]) -> Hysteria2TlsSettings
     return Hysteria2TlsSettings(
         sni=_string_or_none(document.get("sni")),
         insecure=document.get("insecure") if isinstance(document.get("insecure"), bool) else None,
+        pin_sha256=SecretStr(str(document["pinSHA256"]))
+        if document.get("pinSHA256") is not None
+        else None,
         pin_sha256_present=bool(document.get("pinSHA256")),
         ca_present=bool(document.get("ca")),
         client_certificate_present=bool(document.get("clientCertificate")),
+        client_key=SecretStr(str(document["clientKey"]))
+        if document.get("clientKey") is not None
+        else None,
         client_key_present=bool(document.get("clientKey")),
         source_faithful=_sanitize_mapping(
             document, sensitive={"pinSHA256", "clientKey", "client_key"}
@@ -912,17 +921,20 @@ def _hysteria2_obfuscation_from_config(
 ) -> Hysteria2ObfuscationSettings | None:
     if not document:
         return None
-    password = document.get("password")
+    obfs_type = _string_or_none(document.get("type"))
+    selector = _dict_value(document.get(obfs_type)) if obfs_type else {}
+    password = document.get("password", selector.get("password"))
     return Hysteria2ObfuscationSettings(
-        type=_string_or_none(document.get("type")),
+        type=obfs_type,
+        password=SecretStr(str(password)) if password is not None else None,
         password_present=password is not None,
-        min_packet_size=_int_or_none(document.get("minPacketSize")),
-        max_packet_size=_int_or_none(document.get("maxPacketSize")),
+        min_packet_size=_int_or_none(document.get("minPacketSize", selector.get("minPacketSize"))),
+        max_packet_size=_int_or_none(document.get("maxPacketSize", selector.get("maxPacketSize"))),
         source_faithful=_sanitize_mapping(document, sensitive={"password"}),
         unknown_fields={
             key: value
             for key, value in document.items()
-            if key not in {"type", "password", "minPacketSize", "maxPacketSize"}
+            if key not in {"type", "password", "minPacketSize", "maxPacketSize", obfs_type}
         },
     )
 
@@ -986,10 +998,13 @@ def _hysteria2_congestion_from_config(
     bbr = _dict_value(document.get("bbr"))
     return Hysteria2CongestionSettings(
         type=_string_or_none(document.get("type")),
-        bbr_profile=_string_or_none(bbr.get("profile")),
+        bbr_profile=_string_or_none(document.get("bbrProfile"))
+        or _string_or_none(bbr.get("profile")),
         source_faithful=document,
         unknown_fields={
-            key: value for key, value in document.items() if key not in {"type", "bbr"}
+            key: value
+            for key, value in document.items()
+            if key not in {"type", "bbr", "bbrProfile"}
         },
     )
 

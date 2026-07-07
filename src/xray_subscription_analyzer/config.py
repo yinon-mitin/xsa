@@ -58,6 +58,26 @@ class LinkFileConfig(BaseModel):
     max_detailed_configurations: int = Field(default=1_000, ge=0)
 
 
+class ValidatorBinaryConfig(BaseModel):
+    """Configured protocol validator binary."""
+
+    path: Path
+    label: str = "configured"
+
+
+class Hysteria2ValidatorConfig(BaseModel):
+    """Official Hysteria validator configuration."""
+
+    binaries: list[ValidatorBinaryConfig] = Field(default_factory=list)
+    timeout_seconds: float = Field(default=10.0, gt=0)
+
+
+class ValidatorsConfig(BaseModel):
+    """Protocol validator configuration."""
+
+    hysteria2: Hysteria2ValidatorConfig = Field(default_factory=Hysteria2ValidatorConfig)
+
+
 class AppConfig(BaseModel):
     """Top-level runtime configuration."""
 
@@ -67,5 +87,6 @@ class AppConfig(BaseModel):
     cache: CacheConfig = Field(default_factory=CacheConfig)
     geoip: GeoIpConfig = Field(default_factory=GeoIpConfig)
     link_files: LinkFileConfig = Field(default_factory=LinkFileConfig)
+    validators: ValidatorsConfig = Field(default_factory=ValidatorsConfig)
     allow_private_sources: bool = False
     telemetry_enabled: bool = False

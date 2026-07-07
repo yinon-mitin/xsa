@@ -73,6 +73,7 @@ async def inspect_batch(
     enrich_network: bool = False,
     check_reachability: bool = False,
     latency_samples: int = 1,
+    validate_protocols: bool = False,
 ) -> list[BatchItemResult]:
     """Inspect multiple inputs with bounded concurrency and failure isolation."""
 
@@ -96,6 +97,7 @@ async def inspect_batch(
             enrich_network=enrich_network,
             check_reachability=check_reachability,
             latency_samples=latency_samples,
+            validate_protocols=validate_protocols,
         )
     ).sources
 
@@ -120,6 +122,7 @@ async def inspect_batch_result(
     enrich_network: bool = False,
     check_reachability: bool = False,
     latency_samples: int = 1,
+    validate_protocols: bool = False,
 ) -> BatchAnalysisResult:
     """Inspect multiple inputs and return a typed batch result."""
 
@@ -160,6 +163,7 @@ async def inspect_batch_result(
                     enrich_network=enrich_network,
                     check_reachability=check_reachability,
                     latency_samples=latency_samples,
+                    validate_protocols=validate_protocols,
                 )
             except XsaError as exc:
                 results[index] = BatchItemResult(

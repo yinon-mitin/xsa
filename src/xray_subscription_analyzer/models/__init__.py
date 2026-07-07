@@ -39,6 +39,7 @@ from xray_subscription_analyzer.models.core import (
     ParsedConfiguration,
     PortRange,
     PreservationStatus,
+    ProtocolValidationResult,
     Provenance,
     ProviderConflict,
     ReachabilityResult,
@@ -50,6 +51,8 @@ from xray_subscription_analyzer.models.core import (
     SourceInput,
     StreamSettings,
     UnknownField,
+    ValidationContext,
+    ValidatorAvailability,
 )
 
 __all__ = [
@@ -91,6 +94,7 @@ __all__ = [
     "ParsedConfiguration",
     "PortRange",
     "PreservationStatus",
+    "ProtocolValidationResult",
     "Provenance",
     "ProviderConflict",
     "ReachabilityResult",
@@ -102,4 +106,6 @@ __all__ = [
     "SourceInput",
     "StreamSettings",
     "UnknownField",
+    "ValidationContext",
+    "ValidatorAvailability",
 ]

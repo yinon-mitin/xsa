@@ -165,6 +165,11 @@ def render_markdown(report: InspectReport) -> str:
         lines.append(_dump([item.model_dump(mode="json") for item in report.reachability]))
     else:
         lines.append("Not tested.")
+    lines.extend(["", "## Validation", ""])
+    if report.validation:
+        lines.append(_dump([item.model_dump(mode="json") for item in report.validation]))
+    else:
+        lines.append("Not tested.")
     lines.extend(["", "## Unknown Fields", ""])
     unknowns = report.unknown_fields + [
         field for config in report.configurations for field in config.unknown_fields
@@ -240,7 +245,7 @@ def render_json(report: InspectReport) -> dict[str, Any]:
         else {},
         "balancers": [balancer.model_dump(mode="json") for balancer in report.balancers],
         "findings": [finding.model_dump(mode="json") for finding in report.findings],
-        "validation": [],
+        "validation": [item.model_dump(mode="json") for item in report.validation],
         "availability": [item.model_dump(mode="json") for item in report.reachability],
         "reachability": [item.model_dump(mode="json") for item in report.reachability],
         "unknown_fields": [field.model_dump(mode="json") for field in report.unknown_fields],

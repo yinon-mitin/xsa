@@ -144,9 +144,7 @@ def _write_bytes(path: Path, data: bytes, *, force: bool) -> None:
 
 
 def _clear_known_paths(root: Path) -> None:
-    for target in [root / "manifest.json", *root.glob("*-hysteria2-client.yaml")]:
-        if not target.exists() and not target.is_symlink():
-            continue
+    for target in root.iterdir():
         if target.is_symlink():
             raise StorageError("Refusing to clear a symlinked Hysteria 2 export path.")
         if target.is_dir():
