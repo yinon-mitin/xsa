@@ -4,20 +4,30 @@ from __future__ import annotations
 
 import asyncio
 import time
-from dataclasses import dataclass
+import uuid
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from pydantic import BaseModel, Field
+
 from xray_subscription_analyzer.config import AppConfig
-from xray_subscription_analyzer.errors import XsaError
+from xray_subscription_analyzer.errors import ExitCode, XsaError
 from xray_subscription_analyzer.logging import redact_value
 from xray_subscription_analyzer.models import InspectReport
 from xray_subscription_analyzer.pipeline import inspect_input
 
 
-@dataclass(frozen=True)
-class BatchItemResult:
+class AggregateFinding(BaseModel):
+    """Cross-source finding produced by batch orchestration."""
+
+    title: str
+    severity: str = "info"
+    description: str
+    source_indices: list[int] = Field(default_factory=list)
+
+
+class BatchItemResult(BaseModel):
     """Result of one source in a batch."""
 
     index: int
@@ -27,6 +37,20 @@ class BatchItemResult:
     report: InspectReport | None
     error: str | None = None
     duplicate_of: int | None = None
+
+
+class BatchAnalysisResult(BaseModel):
+    """Typed result for a multi-source inspect run."""
+
+    run_id: str
+    started_at: float
+    completed_at: float
+    sources: list[BatchItemResult]
+    aggregate_findings: list[AggregateFinding] = Field(default_factory=list)
+    succeeded: int
+    partially_succeeded: int
+    failed: int
+    exit_status: int
 
 
 async def inspect_batch(
@@ -40,9 +64,66 @@ async def inspect_batch(
     user_agent: str | None = None,
     debug_fields: bool = False,
     strict_preservation: bool = False,
+    enrich_dns: bool = False,
+    dns_resolvers: list[str] | None = None,
+    compare_dns_resolvers: bool = False,
+    no_cache: bool = False,
+    refresh_cache: bool = False,
+    allow_stale_cache: bool = False,
+    enrich_network: bool = False,
+    check_reachability: bool = False,
+    latency_samples: int = 1,
 ) -> list[BatchItemResult]:
     """Inspect multiple inputs with bounded concurrency and failure isolation."""
 
+    return (
+        await inspect_batch_result(
+            inputs,
+            profile_name=profile_name,
+            output_dir=output_dir,
+            output_format=output_format,
+            config=config,
+            max_concurrency=max_concurrency,
+            user_agent=user_agent,
+            debug_fields=debug_fields,
+            strict_preservation=strict_preservation,
+            enrich_dns=enrich_dns,
+            dns_resolvers=dns_resolvers,
+            compare_dns_resolvers=compare_dns_resolvers,
+            no_cache=no_cache,
+            refresh_cache=refresh_cache,
+            allow_stale_cache=allow_stale_cache,
+            enrich_network=enrich_network,
+            check_reachability=check_reachability,
+            latency_samples=latency_samples,
+        )
+    ).sources
+
+
+async def inspect_batch_result(
+    inputs: list[str],
+    *,
+    profile_name: str,
+    output_dir: Path,
+    output_format: str,
+    config: AppConfig,
+    max_concurrency: int,
+    user_agent: str | None = None,
+    debug_fields: bool = False,
+    strict_preservation: bool = False,
+    enrich_dns: bool = False,
+    dns_resolvers: list[str] | None = None,
+    compare_dns_resolvers: bool = False,
+    no_cache: bool = False,
+    refresh_cache: bool = False,
+    allow_stale_cache: bool = False,
+    enrich_network: bool = False,
+    check_reachability: bool = False,
+    latency_samples: int = 1,
+) -> BatchAnalysisResult:
+    """Inspect multiple inputs and return a typed batch result."""
+
+    started_at = time.time()
     output_dir.mkdir(parents=True, exist_ok=True)
     semaphore = asyncio.Semaphore(max_concurrency)
     host_locks: dict[str, asyncio.Lock] = {}
@@ -70,6 +151,15 @@ async def inspect_batch(
                     user_agent=user_agent,
                     debug_fields=debug_fields,
                     strict_preservation=strict_preservation,
+                    enrich_dns=enrich_dns,
+                    dns_resolvers=dns_resolvers or [],
+                    compare_dns_resolvers=compare_dns_resolvers,
+                    no_cache=no_cache,
+                    refresh_cache=refresh_cache,
+                    allow_stale_cache=allow_stale_cache,
+                    enrich_network=enrich_network,
+                    check_reachability=check_reachability,
+                    latency_samples=latency_samples,
                 )
             except XsaError as exc:
                 results[index] = BatchItemResult(
@@ -92,7 +182,21 @@ async def inspect_batch(
             )
 
     await asyncio.gather(*(run_one(index, value) for index, value in enumerate(inputs)))
-    return [result for result in results if result is not None]
+    sources = [result for result in results if result is not None]
+    failed = len([item for item in sources if item.error])
+    succeeded = len(sources) - failed
+    completed_at = time.time()
+    return BatchAnalysisResult(
+        run_id=str(uuid.uuid4()),
+        started_at=started_at,
+        completed_at=completed_at,
+        sources=sources,
+        aggregate_findings=_aggregate_findings(sources),
+        succeeded=succeeded,
+        partially_succeeded=0,
+        failed=failed,
+        exit_status=int(ExitCode.SOURCE if failed else ExitCode.OK),
+    )
 
 
 def write_aggregate_report(results: list[BatchItemResult], *, output_path: Path) -> None:
@@ -149,6 +253,11 @@ def _aggregate_markdown(results: list[BatchItemResult]) -> str:
             f"- SockOpt variants: {len(comparison['sockopt'])}",
             f"- DNS policies: {len(comparison['dns_policy'])}",
             f"- Routing policies: {len(comparison['routing_policy'])}",
+            f"- Endpoint IPs: {len(comparison['endpoint_ips'])}",
+            f"- ASNs: {', '.join(comparison['asns']) or 'unavailable'}",
+            f"- Countries: {', '.join(comparison['countries']) or 'unavailable'}",
+            "- Reachability states: "
+            f"{', '.join(comparison['reachability_states']) or 'unavailable'}",
         ]
     )
     return "\n".join(lines) + "\n"
@@ -245,8 +354,65 @@ def _aggregate_json(results: list[BatchItemResult]) -> dict[str, Any]:
                 for report in reports
                 if report.routing_policy is not None
             ],
+            "endpoint_ips": sorted(
+                {
+                    address
+                    for report in reports
+                    for item in report.reachability
+                    for address in item.dns_addresses
+                }
+            ),
+            "asns": sorted(
+                {
+                    str(asn.asn)
+                    for report in reports
+                    for item in report.endpoint_infrastructure
+                    for asn in item.asn
+                    if asn.asn is not None
+                }
+            ),
+            "countries": sorted(
+                {
+                    value
+                    for report in reports
+                    for item in report.endpoint_infrastructure
+                    for value in [
+                        *(registry.registration_country for registry in item.registry),
+                        *(asn.registration_country for asn in item.asn),
+                        *(geo.country_code for geo in item.geoip),
+                    ]
+                    if value
+                }
+            ),
+            "reachability_states": sorted(
+                {item.state for report in reports for item in report.reachability}
+            ),
         },
     }
+
+
+def _aggregate_findings(results: list[BatchItemResult]) -> list[AggregateFinding]:
+    findings: list[AggregateFinding] = []
+    duplicate_indices = [item.index for item in results if item.duplicate_of is not None]
+    if duplicate_indices:
+        findings.append(
+            AggregateFinding(
+                title="Duplicate inputs",
+                description="One or more sources were duplicates of an earlier source.",
+                source_indices=duplicate_indices,
+            )
+        )
+    failed_indices = [item.index for item in results if item.error]
+    if failed_indices:
+        findings.append(
+            AggregateFinding(
+                title="Partial batch failure",
+                severity="warning",
+                description="At least one source failed without aborting the batch.",
+                source_indices=failed_indices,
+            )
+        )
+    return findings
 
 
 def _host_key(value: str) -> str:

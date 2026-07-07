@@ -14,7 +14,7 @@ from rich.table import Table
 
 from xray_subscription_analyzer import __version__
 from xray_subscription_analyzer.artifacts import collect_source_artifacts
-from xray_subscription_analyzer.batch import inspect_batch, write_aggregate_report
+from xray_subscription_analyzer.batch import inspect_batch_result, write_aggregate_report
 from xray_subscription_analyzer.checkers.reachability import check_endpoint
 from xray_subscription_analyzer.config import AppConfig
 from xray_subscription_analyzer.enrichers.dns import inspect_hosts_dns
@@ -317,25 +317,9 @@ def _run_batch_inspect(
     check_reachability: bool,
     latency_samples: int,
 ) -> int:
-    if (
-        enrich_dns
-        or dns_resolvers
-        or compare_dns_resolvers
-        or no_cache
-        or refresh_cache
-        or allow_stale_cache
-        or enrich_network
-    ):
-        console.print(
-            "[yellow]Passive enrichment is applied to single-input inspect in this phase.[/yellow]"
-        )
-    if check_reachability or latency_samples > 1:
-        console.print(
-            "[yellow]Active checks are applied to single-input inspect in this phase.[/yellow]"
-        )
     try:
-        results = asyncio.run(
-            inspect_batch(
+        batch = asyncio.run(
+            inspect_batch_result(
                 inputs,
                 profile_name=profile,
                 output_dir=output_dir,
@@ -345,13 +329,21 @@ def _run_batch_inspect(
                 user_agent=user_agent,
                 debug_fields=debug_fields,
                 strict_preservation=strict_preservation,
+                enrich_dns=enrich_dns,
+                dns_resolvers=dns_resolvers,
+                compare_dns_resolvers=compare_dns_resolvers,
+                no_cache=no_cache,
+                refresh_cache=refresh_cache,
+                allow_stale_cache=allow_stale_cache,
+                enrich_network=enrich_network,
+                check_reachability=check_reachability,
+                latency_samples=latency_samples,
             )
         )
     except XsaError as exc:
         console.print(f"[red]{exc}[/red]")
         return int(exc.exit_code)
-    failed = [item for item in results if item.error]
-    for item in results:
+    for item in batch.sources:
         status = "failed" if item.error else "ok"
         duplicate = (
             f" duplicate-of={item.duplicate_of + 1}" if item.duplicate_of is not None else ""
@@ -367,10 +359,11 @@ def _run_batch_inspect(
         aggregate_path = output or output_dir / (
             "aggregate.json" if output_format == "json" else "aggregate.md"
         )
-        write_aggregate_report(results, output_path=aggregate_path)
+        write_aggregate_report(batch.sources, output_path=aggregate_path)
         console.print(f"Aggregate report written: {aggregate_path}")
-    console.print(f"Batch complete: {len(results) - len(failed)} ok, {len(failed)} failed")
-    return int(ExitCode.SOURCE if failed else ExitCode.OK)
+    console.print(f"Batch run: {batch.run_id}")
+    console.print(f"Batch complete: {batch.succeeded} ok, {batch.failed} failed")
+    return batch.exit_status
 
 
 @raw_app.command("export")
