@@ -360,9 +360,9 @@ def inspect_links(
         )
     if not aggregate_report:
         console.print("[yellow]Aggregate output remains enabled for this command.[/yellow]")
-    if validate_xray or enrich_dns or enrich_network or active_requested or max_concurrency != 4:
+    if enrich_dns or enrich_network or active_requested or max_concurrency != 4:
         console.print(
-            "[yellow]Validation, enrichment, and active checks for inspect-links are planned "
+            "[yellow]Enrichment and active checks for inspect-links are planned "
             "after the streaming parser slice; parsing/reporting will still run.[/yellow]"
         )
     suffix = {
@@ -385,6 +385,7 @@ def inspect_links(
             fail_fast=fail_fast,
             chunk_size=chunk_size,
             max_detailed_configurations=max_detailed_configurations,
+            validate_xray=validate_xray,
         )
     except XsaError as exc:
         console.print(f"[red]{exc}[/red]")

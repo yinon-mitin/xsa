@@ -5,6 +5,8 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+import os
+import tempfile
 from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
@@ -14,6 +16,7 @@ from uuid import UUID
 import orjson
 from pydantic import SecretStr
 
+from xray_subscription_analyzer.artifacts import reconstruct_outbound_from_share_link
 from xray_subscription_analyzer.config import AppConfig
 from xray_subscription_analyzer.correlation.fingerprints import sha256_fingerprint
 from xray_subscription_analyzer.errors import ParsingError, StorageError
@@ -38,6 +41,11 @@ from xray_subscription_analyzer.parsers.share_links import (
     parse_vless_link,
     parse_vmess_link,
 )
+from xray_subscription_analyzer.validators.xray import (
+    XrayBinary,
+    configured_binaries,
+    validate_config_file,
+)
 
 SUPPORTED_LINK_FILE_SCHEMES = {"vless", "vmess", "trojan", "ss", "socks", "http", "https"}
 
@@ -54,6 +62,8 @@ def inspect_link_file(
     fail_fast: bool = False,
     chunk_size: int | None = None,
     max_detailed_configurations: int | None = None,
+    validate_xray: bool = False,
+    xray_binaries: list[XrayBinary] | None = None,
 ) -> LinkFileAnalysisResult:
     """Analyze a line-delimited proxy-link file and optionally write a report."""
 
@@ -66,6 +76,11 @@ def inspect_link_file(
     )
     if deduplicate:
         _mark_duplicates(result)
+    if validate_xray:
+        validate_link_file_items(
+            result,
+            binaries=configured_binaries() if xray_binaries is None else xray_binaries,
+        )
     if not keep_duplicates:
         result.errors.append("Duplicate observations were marked; source lines were retained.")
     result.unique_configurations = len(
@@ -306,7 +321,7 @@ def render_link_file_markdown(
                 _dump(stream.xhttp_settings or {}),
                 "",
                 "#### Validation",
-                "Not tested.",
+                _dump(item.validation or [{"status": "not_tested"}]),
                 "",
                 "#### Enrichment",
                 "Not collected in this report slice.",
@@ -473,6 +488,34 @@ def _parse_line(
         configuration=normalized[0],
         normalized_configuration_id=normalized_id,
     )
+
+
+def validate_link_file_items(
+    result: LinkFileAnalysisResult,
+    *,
+    binaries: list[XrayBinary],
+) -> None:
+    """Validate generated configs for parsed link-file items with configured Xray binaries."""
+
+    for item in result.items:
+        if item.configuration is None or item.parse_status not in {"parsed", "duplicate"}:
+            continue
+        if not binaries:
+            item.validation = [{"status": "xray_missing", "valid": False}]
+            continue
+        link = item.raw_line.get_secret_value().strip()
+        try:
+            outbound = reconstruct_outbound_from_share_link(link, index=item.line_number)
+            config = _generated_validation_config(outbound)
+            item.validation = _validate_generated_config(config, binaries=binaries)
+        except Exception as exc:
+            item.validation = [
+                {
+                    "status": "config_generation_failed",
+                    "valid": False,
+                    "error": exc.__class__.__name__,
+                }
+            ]
 
 
 def _parse_supported_link(
@@ -681,7 +724,7 @@ def _jsonl_record(item: LinkFileItem) -> dict[str, Any]:
         "configuration": item.configuration.model_dump(mode="json")
         if item.configuration is not None
         else None,
-        "validation": {},
+        "validation": item.validation,
         "enrichment": {},
         "availability": {},
         "errors": [item.parse_error] if item.parse_error else [],
@@ -746,7 +789,7 @@ def _csv_row(item: LinkFileItem | None) -> dict[str, Any]:
         "dns_status": None,
         "tcp_status": None,
         "tls_status": None,
-        "xray_validation_status": None,
+        "xray_validation_status": _validation_status(item) if item else None,
         "proxy_status": None,
         "parse_status": item.parse_status if item else None,
         "error_class": item.parse_error if item else None,
@@ -755,6 +798,58 @@ def _csv_row(item: LinkFileItem | None) -> dict[str, Any]:
 
 def _record_value(record: EvidenceRecord | None) -> Any:
     return record.value if record is not None else None
+
+
+def _generated_validation_config(outbound: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "log": {"loglevel": "warning"},
+        "inbounds": [
+            {
+                "tag": "xsa-local-socks",
+                "listen": "127.0.0.1",
+                "port": 10808,
+                "protocol": "socks",
+                "settings": {"auth": "noauth", "udp": True},
+            }
+        ],
+        "outbounds": [outbound, {"protocol": "freedom", "tag": "direct"}],
+    }
+
+
+def _validate_generated_config(
+    payload: dict[str, Any],
+    *,
+    binaries: list[XrayBinary],
+) -> list[dict[str, Any]]:
+    with tempfile.TemporaryDirectory(prefix="xsa-link-xray-") as temporary_directory:
+        directory = Path(temporary_directory)
+        os.chmod(directory, 0o700)
+        path = directory / "config.json"
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(orjson.dumps(payload))
+            handle.flush()
+            os.fsync(handle.fileno())
+        return [
+            {
+                "status": "valid" if result.valid else "invalid",
+                "valid": result.valid,
+                "binary": result.label,
+                "version": result.version,
+                "duration_ms": result.duration_ms,
+                "error": result.error,
+                "timed_out": result.timed_out,
+            }
+            for result in validate_config_file(path, binaries=binaries)
+        ]
+
+
+def _validation_status(item: LinkFileItem) -> str | None:
+    if not item.validation:
+        return None
+    if all(record.get("valid") for record in item.validation):
+        return "valid"
+    return str(item.validation[0].get("status") or "invalid")
 
 
 def _stream(config: NormalizedConfiguration) -> StreamSettings:

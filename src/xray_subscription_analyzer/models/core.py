@@ -523,6 +523,7 @@ class LinkFileItem(BaseModel):
     parse_error: str | None = None
     normalized_configuration_id: str | None = None
     duplicate_group: str | None = None
+    validation: list[dict[str, Any]] = Field(default_factory=list)
     configuration: NormalizedConfiguration | None = None
 
 

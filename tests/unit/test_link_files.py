@@ -4,12 +4,14 @@ import csv
 import json
 from pathlib import Path
 
+import pytest
 from typer.testing import CliRunner
 
 from xray_subscription_analyzer.cli import app
 from xray_subscription_analyzer.config import AppConfig
 from xray_subscription_analyzer.detectors.formats import detect_payload
 from xray_subscription_analyzer.link_files import inspect_link_file, parse_link_file
+from xray_subscription_analyzer.validators.xray import XrayBinary, XrayValidationResult
 
 runner = CliRunner()
 
@@ -128,3 +130,54 @@ def test_oversized_line_is_structured_error(tmp_path: Path) -> None:
 
     assert result.items[0].parse_error == "oversized_line"
     assert result.malformed_links == 1
+
+
+def test_link_file_validation_records_xray_missing(tmp_path: Path) -> None:
+    path = tmp_path / "configs.txt"
+    path.write_text(_vless_line(), encoding="utf-8")
+
+    result = inspect_link_file(path, config=AppConfig(), validate_xray=True, xray_binaries=[])
+
+    assert result.items[0].validation == [{"status": "xray_missing", "valid": False}]
+
+
+def test_link_file_validation_records_success(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = tmp_path / "configs.txt"
+    path.write_text(_vless_line(), encoding="utf-8")
+
+    def fake_validate_config_file(
+        config_path: Path,
+        *,
+        binaries: list[XrayBinary],
+    ) -> list[XrayValidationResult]:
+        assert config_path.name == "config.json"
+        return [
+            XrayValidationResult(
+                config_path=str(config_path),
+                binary=str(binaries[0].path),
+                label=binaries[0].label,
+                version="Xray test",
+                valid=True,
+                duration_ms=1.0,
+                stdout="",
+                stderr="",
+            )
+        ]
+
+    monkeypatch.setattr(
+        "xray_subscription_analyzer.link_files.validate_config_file",
+        fake_validate_config_file,
+    )
+
+    result = inspect_link_file(
+        path,
+        config=AppConfig(),
+        validate_xray=True,
+        xray_binaries=[XrayBinary(path=tmp_path / "xray", label="test")],
+    )
+
+    assert result.items[0].validation[0]["status"] == "valid"
+    assert result.items[0].validation[0]["version"] == "Xray test"
