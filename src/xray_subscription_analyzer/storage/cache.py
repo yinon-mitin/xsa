@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -44,13 +45,28 @@ class EnrichmentCache:
     def __init__(self, path: Path) -> None:
         self.path = path
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        try:
-            with self._connect() as connection:
-                connection.execute("PRAGMA journal_mode=WAL").fetchone()
-                connection.execute("PRAGMA busy_timeout=5000").close()
-                self._ensure_schema(connection)
-        except sqlite3.DatabaseError as exc:
-            raise StorageError(f"Cache database could not be initialized: {exc}") from exc
+        self._initialize()
+
+    def _initialize(self) -> None:
+        last_error: sqlite3.DatabaseError | None = None
+        for attempt in range(5):
+            try:
+                with self._connect() as connection:
+                    cursor = connection.execute("PRAGMA journal_mode=WAL")
+                    try:
+                        cursor.fetchone()
+                    finally:
+                        cursor.close()
+                    self._ensure_schema(connection)
+                return
+            except sqlite3.OperationalError as exc:
+                last_error = exc
+                if "locked" not in str(exc).lower() or attempt == 4:
+                    break
+                time.sleep(0.05 * (attempt + 1))
+            except sqlite3.DatabaseError as exc:
+                raise StorageError(f"Cache database could not be initialized: {exc}") from exc
+        raise StorageError(f"Cache database could not be initialized: {last_error}") from last_error
 
     def get(
         self,
@@ -216,8 +232,11 @@ class EnrichmentCache:
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
         connection = sqlite3.connect(self.path, timeout=5.0, isolation_level=None)
-        connection.execute("PRAGMA foreign_keys=ON").close()
         try:
+            cursor = connection.execute("PRAGMA busy_timeout=5000")
+            cursor.close()
+            cursor = connection.execute("PRAGMA foreign_keys=ON")
+            cursor.close()
             yield connection
         finally:
             connection.close()

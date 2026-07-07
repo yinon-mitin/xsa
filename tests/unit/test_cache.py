@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import gc
 import sqlite3
 import threading
 import time
+import warnings
 from pathlib import Path
 
 import pytest
@@ -129,8 +131,12 @@ def test_cache_schema_migration_ignores_old_schema_entry(tmp_path: Path) -> None
         source_ttl=60,
         status="success",
     )
-    with sqlite3.connect(tmp_path / "cache.sqlite3") as connection:
+    connection = sqlite3.connect(tmp_path / "cache.sqlite3")
+    try:
         connection.execute("UPDATE enrichment_cache SET schema_version = 0")
+        connection.commit()
+    finally:
+        connection.close()
 
     assert cache.get(provider="dns", query_type="A", query_value="example.com") is None
 
@@ -141,3 +147,14 @@ def test_cache_corruption_handling(tmp_path: Path) -> None:
 
     with pytest.raises(StorageError):
         EnrichmentCache(path)
+
+
+def test_cache_corruption_closes_failed_connection(tmp_path: Path) -> None:
+    path = tmp_path / "cache.sqlite3"
+    path.write_text("not sqlite", encoding="utf-8")
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ResourceWarning)
+        with pytest.raises(StorageError):
+            EnrichmentCache(path)
+        gc.collect()
