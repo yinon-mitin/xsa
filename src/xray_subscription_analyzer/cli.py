@@ -18,6 +18,7 @@ from xray_subscription_analyzer.artifacts import collect_source_artifacts
 from xray_subscription_analyzer.batch import inspect_batch_result, write_aggregate_report
 from xray_subscription_analyzer.checkers.reachability import check_endpoint
 from xray_subscription_analyzer.config import AppConfig
+from xray_subscription_analyzer.detectors.formats import detect_payload
 from xray_subscription_analyzer.enrichers.dns import inspect_hosts_dns
 from xray_subscription_analyzer.enrichers.network import inspect_ip_network
 from xray_subscription_analyzer.errors import ExitCode, XsaError
@@ -938,13 +939,137 @@ async def _validate_input_with_registry(
 
 
 @app.command()
-def quick() -> None:
-    """Interactive one-input, one-report loop."""
+def quick(
+    input_value: Annotated[
+        str | None,
+        typer.Argument(help="Subscription URL, proxy-link file, local config, or payload."),
+    ] = None,
+    output: Annotated[
+        Path | None,
+        typer.Option("--output", help="Markdown report output path. Defaults to /tmp."),
+    ] = None,
+) -> None:
+    """Safest beginner analysis: passive parsing, redacted Markdown, no active checks."""
 
+    if input_value is None:
+        console.print("Recommended commands:")
+        console.print('  xsa quick "https://example.com/subscription-token"')
+        console.print("  xsa quick proxies.txt")
+        console.print("  xsa guide")
+        raise typer.Exit(ExitCode.OK)
+    target = output or Path(tempfile.gettempdir()) / "xsa-quick-report.md"
+    source_path = Path(input_value).expanduser()
+    try:
+        if source_path.exists() and detect_payload(source_path.read_bytes()).detected_type == (
+            "line_delimited_proxy_links"
+        ):
+            result = inspect_link_file(
+                source_path,
+                config=AppConfig(),
+                output=target,
+                output_format="markdown",
+            )
+            console.print("Analysis complete.")
+            console.print("Input type: proxy-link file")
+            console.print(f"Configurations found: {result.parsed_links}")
+            console.print(f"Parsed successfully: {result.parsed_links}")
+            console.print(f"Warnings: {result.malformed_links + result.unsupported_links}")
+            console.print(f"Report written to: {target}")
+            console.print(f"Next: run `xsa inspect-links {source_path.name} --validate`")
+        else:
+            report = asyncio.run(
+                inspect_input(
+                    input_value,
+                    profile_name="generic",
+                    output=target,
+                    output_format="markdown",
+                    config=AppConfig(),
+                )
+            )
+            console.print("Analysis complete.")
+            console.print(f"Input type: {report.source.kind}")
+            console.print(f"Configurations found: {len(report.configurations)}")
+            console.print(f"Parsed successfully: {len(report.configurations)}")
+            console.print(f"Warnings: {len(report.findings)}")
+            console.print(f"Report written to: {target}")
+            console.print("Next: add `--full` to `xsa inspect` for passive enrichment.")
+    except XsaError as exc:
+        console.print(f"[red]{exc}[/red]")
+        console.print("Next: run `xsa guide` to choose the right command for your input.")
+        raise typer.Exit(exc.exit_code) from exc
+
+
+@app.command()
+def examples(topic: str | None = None) -> None:
+    """Print safe placeholder examples grouped by task."""
+
+    groups: dict[str, list[str]] = {
+        "inspect": [
+            'xsa inspect "https://example.com/subscription-token"',
+            "xsa inspect ./subscription.json",
+            "xsa inspect ./hysteria-client.yaml",
+        ],
+        "links": [
+            "xsa inspect-links proxies.txt",
+            "xsa inspect-links proxies.txt --format jsonl --output /tmp/proxies.jsonl",
+        ],
+        "batch": [
+            "xsa inspect --input-file subscriptions.txt --input-file-mode subscription-urls",
+            (
+                "xsa inspect --input-file subscriptions.txt --input-file-mode "
+                "subscription-urls --aggregate-report --output-dir /tmp/xsa-batch"
+            ),
+        ],
+        "validation": [
+            "xsa inspect-links proxies.txt --validate",
+            "xsa validate proxies.txt",
+            "xsa validator list",
+        ],
+        "security": [
+            (
+                "xsa raw export proxies.txt --mode source-items --include-sensitive "
+                "--yes --output-dir /tmp/xsa-raw"
+            ),
+            (
+                "xsa config build proxies.txt --per-server --include-sensitive "
+                "--yes --output-dir /tmp/xsa-client-configs"
+            ),
+        ],
+        "active": [
+            (
+                'xsa inspect "https://example.com/subscription-token" '
+                "--check-reachability --authorized"
+            ),
+            "xsa endpoint inspect proxy.example.com 443 --authorized",
+        ],
+        "cache": ["xsa cache status", "xsa cache clear --expired"],
+    }
+    selected = {topic: groups[topic]} if topic in groups else groups
+    for name, commands in selected.items():
+        console.print(f"\n{name.title()}:")
+        for command in commands:
+            console.print(f"  {command}")
+    if topic is not None and topic not in groups:
+        console.print(f"[yellow]Unknown topic:[/yellow] {topic}")
+        raise typer.Exit(ExitCode.USAGE)
+
+
+@app.command()
+def guide() -> None:
+    """Print a small command decision guide without executing anything."""
+
+    console.print("What do you have?")
+    console.print('1. One subscription URL -> xsa inspect "https://example.com/subscription-token"')
+    console.print("2. One proxy link per line -> xsa inspect-links proxies.txt")
     console.print(
-        "Interactive quick mode will be implemented with the inspection pipeline in Phase 6."
+        "3. One subscription URL per line -> "
+        "xsa inspect --input-file subscriptions.txt --input-file-mode subscription-urls"
     )
-    raise typer.Exit(ExitCode.OK)
+    console.print("4. Raw JSON/Base64/Hysteria YAML file -> xsa inspect ./file")
+    console.print("5. Need syntax validation -> add --validate")
+    console.print("6. Need connectivity checks -> add --check-reachability --authorized")
+    console.print("7. Need unredacted artifacts -> use xsa raw export with --include-sensitive")
+    console.print("\nSafe first command: xsa quick INPUT")
 
 
 @app.command()

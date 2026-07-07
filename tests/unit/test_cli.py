@@ -100,6 +100,36 @@ def test_inspect_requires_authorization_for_checks() -> None:
     assert "Active checks require --authorized" in result.stdout
 
 
+def test_quick_proxy_link_file_writes_safe_report(tmp_path: Path) -> None:
+    path = tmp_path / "proxies.txt"
+    output = tmp_path / "quick.md"
+    path.write_text(
+        (
+            "vless://11111111-1111-4111-8111-111111111111@"
+            "server.example.com:443?type=tcp&security=tls#Demo"
+        ),
+        encoding="utf-8",
+    )
+
+    result = runner.invoke(app, ["quick", str(path), "--output", str(output)])
+
+    assert result.exit_code == 0
+    assert "Analysis complete." in result.stdout
+    assert "Input type: proxy-link file" in result.stdout
+    assert output.is_file()
+    assert "11111111-1111-4111-8111-111111111111" not in output.read_text(encoding="utf-8")
+
+
+def test_examples_and_guide_use_placeholder_values() -> None:
+    examples = runner.invoke(app, ["examples"])
+    guide = runner.invoke(app, ["guide"])
+
+    assert examples.exit_code == 0
+    assert guide.exit_code == 0
+    assert "example.com/subscription-token" in examples.stdout
+    assert "Safe first command: xsa quick INPUT" in guide.stdout
+
+
 def test_init_creates_workspace(tmp_path: Path) -> None:
     workspace = tmp_path / "workspace"
 
