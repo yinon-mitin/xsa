@@ -113,6 +113,13 @@ def inspect(
         Path | None,
         typer.Option(help="Read one input per non-empty line from this file."),
     ] = None,
+    input_file_mode: Annotated[
+        str,
+        typer.Option(
+            "--input-file-mode",
+            help="Input-file mode: auto, subscription-urls, proxy-links, or raw-payload.",
+        ),
+    ] = "auto",
     stdin: Annotated[
         bool, typer.Option("--stdin", help="Read one input per line from stdin.")
     ] = False,
@@ -206,7 +213,16 @@ def inspect(
     ) and not include_sensitive:
         console.print("[red]Raw export options require --include-sensitive.[/red]")
         raise typer.Exit(ExitCode.SECURITY)
-    all_inputs = _collect_inspect_inputs(input_values or [], input_file=input_file, stdin=stdin)
+    try:
+        all_inputs = _collect_inspect_inputs(
+            input_values or [],
+            input_file=input_file,
+            stdin=stdin,
+            input_file_mode=input_file_mode,
+        )
+    except ValueError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(ExitCode.USAGE) from exc
     if not all_inputs:
         console.print("[red]No input supplied.[/red]")
         raise typer.Exit(ExitCode.USAGE)
@@ -326,6 +342,14 @@ def inspect_links(
     validate_protocols: Annotated[
         bool, typer.Option("--validate", help="Run compatible static protocol validators.")
     ] = False,
+    debug_fields: Annotated[
+        bool,
+        typer.Option("--debug-fields", help="Accepted for parity with inspect field diagnostics."),
+    ] = False,
+    strict_preservation: Annotated[
+        bool,
+        typer.Option("--strict-preservation", help="Fail if malformed link records are found."),
+    ] = False,
     enrich_dns: Annotated[
         bool, typer.Option("--enrich-dns", help="Reserved for DNS enrichment.")
     ] = False,
@@ -372,6 +396,7 @@ def inspect_links(
     if active_requested and not authorized:
         console.print("[red]Active checks require --authorized.[/red]")
         raise typer.Exit(ExitCode.USAGE)
+    _ = debug_fields
     if export_reconstructed_outbounds and not include_sensitive:
         console.print("[red]Sensitive exports require --include-sensitive.[/red]")
         raise typer.Exit(ExitCode.SECURITY)
@@ -421,6 +446,8 @@ def inspect_links(
     console.print(f"Unsupported links: {result.unsupported_links}")
     console.print(f"Duplicate links: {result.duplicate_links}")
     console.print(f"Report written: {target}")
+    if strict_preservation and result.malformed_links:
+        raise typer.Exit(ExitCode.VALIDATE)
     raise typer.Exit(ExitCode.OK if result.malformed_links == 0 else ExitCode.PARSE)
 
 
@@ -429,17 +456,34 @@ def _collect_inspect_inputs(
     *,
     input_file: Path | None,
     stdin: bool,
+    input_file_mode: str = "auto",
 ) -> list[str]:
     values = [value.strip() for value in arguments if value.strip()]
     if input_file:
-        values.extend(
-            line.strip()
-            for line in input_file.read_text(encoding="utf-8").splitlines()
-            if line.strip()
-        )
+        mode = input_file_mode.lower()
+        if mode not in {"auto", "subscription-urls", "proxy-links", "raw-payload"}:
+            raise ValueError("Unsupported --input-file-mode.")
+        if mode in {"proxy-links", "raw-payload"}:
+            values.append(str(input_file))
+        else:
+            values.extend(
+                _source_list_lines(input_file, subscription_urls=mode == "subscription-urls")
+            )
     if stdin:
         values.extend(line.strip() for line in sys.stdin.read().splitlines() if line.strip())
     return values
+
+
+def _source_list_lines(path: Path, *, subscription_urls: bool) -> list[str]:
+    lines: list[str] = []
+    for line_number, raw in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), start=1):
+        value = raw.strip()
+        if not value or value.startswith("#"):
+            continue
+        if subscription_urls and not value.startswith(("http://", "https://")):
+            raise ValueError(f"Unsupported subscription URL scheme on line {line_number}.")
+        lines.append(value)
+    return lines
 
 
 def _run_batch_inspect(
@@ -862,7 +906,14 @@ async def _validate_input_with_registry(
     protocol: str | None,
     hysteria_binary: list[Path] | None,
 ) -> list[ProtocolValidationResult]:
+    from xray_subscription_analyzer.artifacts import collect_source_artifacts
+
     config = AppConfig()
+    artifacts = await collect_source_artifacts(
+        input_value,
+        profile_name="generic",
+        config=config,
+    )
     with tempfile.TemporaryDirectory(prefix="xsa-validate-") as directory_name:
         output = Path(directory_name) / "inspect.json"
         report = await inspect_input(
@@ -872,11 +923,16 @@ async def _validate_input_with_registry(
             output_format="json",
             config=config,
         )
-    registry = ValidatorRegistry(config=config, hysteria2_binary_paths=hysteria_binary)
+    registry = ValidatorRegistry(
+        config=config,
+        hysteria2_binary_paths=hysteria_binary,
+        artifacts=artifacts,
+    )
     return await validate_configurations(
         report.configurations,
         registry=registry,
         protocol=protocol,
+        artifacts=artifacts,
         context=ValidationContext(timeout_seconds=config.validators.hysteria2.timeout_seconds),
     )
 

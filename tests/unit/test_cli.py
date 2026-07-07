@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from xray_subscription_analyzer.cli import app
+from xray_subscription_analyzer.cli import _collect_inspect_inputs, app
 
 runner = CliRunner()
 
@@ -45,6 +45,52 @@ def test_validate_hysteria_reports_missing_binary(
     assert result.exit_code == 60
     assert "validator_missing" in result.stdout
     assert "password" not in result.stdout
+
+
+def test_collect_subscription_url_input_file_skips_comments(tmp_path: Path) -> None:
+    path = tmp_path / "sources.txt"
+    path.write_text(
+        "# comment\n\nhttps://example.com/subscription\nhttps://example.net/second\n",
+        encoding="utf-8",
+    )
+
+    values = _collect_inspect_inputs(
+        [],
+        input_file=path,
+        stdin=False,
+        input_file_mode="subscription-urls",
+    )
+
+    assert values == ["https://example.com/subscription", "https://example.net/second"]
+
+
+def test_collect_subscription_url_input_file_rejects_unsupported_scheme(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "sources.txt"
+    path.write_text("ftp://example.com/subscription\n", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="Unsupported subscription URL scheme on line 1"):
+        _collect_inspect_inputs(
+            [],
+            input_file=path,
+            stdin=False,
+            input_file_mode="subscription-urls",
+        )
+
+
+def test_collect_proxy_link_input_file_returns_file_path(tmp_path: Path) -> None:
+    path = tmp_path / "links.txt"
+    path.write_text("vless://example\n", encoding="utf-8")
+
+    values = _collect_inspect_inputs(
+        [],
+        input_file=path,
+        stdin=False,
+        input_file_mode="proxy-links",
+    )
+
+    assert values == [str(path)]
 
 
 def test_inspect_requires_authorization_for_checks() -> None:

@@ -17,7 +17,10 @@ from uuid import UUID
 import orjson
 from pydantic import SecretStr
 
-from xray_subscription_analyzer.artifacts import reconstruct_outbound_from_share_link
+from xray_subscription_analyzer.artifacts import (
+    collect_source_artifacts,
+    reconstruct_outbound_from_share_link,
+)
 from xray_subscription_analyzer.config import AppConfig
 from xray_subscription_analyzer.correlation.fingerprints import sha256_fingerprint
 from xray_subscription_analyzer.errors import ParsingError, StorageError
@@ -553,7 +556,10 @@ def validate_link_file_items_protocol(
 ) -> None:
     """Validate parsed link-file items through the protocol validator registry."""
 
-    registry = ValidatorRegistry(config=config)
+    artifacts = asyncio.run(
+        collect_source_artifacts(result.source_file, profile_name="generic", config=config)
+    )
+    registry = ValidatorRegistry(config=config, artifacts=artifacts)
     for item in result.items:
         if item.configuration is None or item.parse_status not in {"parsed", "duplicate"}:
             continue

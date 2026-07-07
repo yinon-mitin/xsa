@@ -554,6 +554,25 @@ class ValidationContext(BaseModel):
     timeout_seconds: float = 10.0
 
 
+class GenerationContext(BaseModel):
+    """Sensitive protocol config generation context."""
+
+    purpose: Literal["validation", "runtime"] = "validation"
+    local_socks_port: int | None = None
+
+
+class GeneratedProtocolConfig(BaseModel):
+    """Generated protocol-specific config held as sensitive content."""
+
+    protocol: str
+    format: Literal["json", "yaml"]
+    purpose: Literal["validation", "runtime"]
+    content: SecretStr
+    source_fidelity: Literal["original", "semantic_original", "reconstructed", "generated"]
+    generated_defaults: dict[str, Any] = Field(default_factory=dict)
+    warnings: list[str] = Field(default_factory=list)
+
+
 class ProtocolValidationResult(BaseModel):
     """Protocol-neutral static validation result."""
 
@@ -564,10 +583,12 @@ class ProtocolValidationResult(BaseModel):
         "validator_missing",
         "validator_unsupported",
         "version_unsupported",
+        "generated_config_failed",
         "valid",
         "invalid",
         "timeout",
         "execution_failed",
+        "cleanup_failed",
         "indeterminate",
     ]
     valid: bool | None = None

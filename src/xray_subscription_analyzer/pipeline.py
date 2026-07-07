@@ -148,10 +148,19 @@ async def inspect_input(
             timeout=config.limits.request_timeout_seconds,
         )
     if validate_protocols:
+        from xray_subscription_analyzer.artifacts import collect_source_artifacts
+
+        artifacts = await collect_source_artifacts(
+            value,
+            profile_name=profile_name,
+            config=config,
+            user_agent=user_agent,
+        )
         report.validation = await validate_configurations(
             report.configurations,
-            registry=ValidatorRegistry(config=config),
+            registry=ValidatorRegistry(config=config, artifacts=artifacts),
             protocol=validation_protocol,
+            artifacts=artifacts,
         )
     write_report(report, output=output, output_format=output_format)
     if strict_preservation and has_dropped_fields(report.field_diagnostics):

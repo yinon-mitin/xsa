@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -24,6 +25,7 @@ from xray_subscription_analyzer.validators.protocol import (
     ValidatorRegistry,
     validate_configurations,
 )
+from xray_subscription_analyzer.validators.xray import XrayBinary, XrayValidationResult
 
 
 def _configuration() -> Any:
@@ -43,6 +45,13 @@ def _vless_configuration() -> Any:
         "server.example.com:443?type=tcp&security=tls#VLESS"
     )
     return normalize_configurations([parsed])[0]
+
+
+def _vless_link() -> str:
+    return (
+        "vless://11111111-1111-4111-8111-111111111111@"
+        "server.example.com:443?type=tcp&security=tls#VLESS"
+    )
 
 
 def test_build_hysteria2_validation_config_uses_official_obfs_selector() -> None:
@@ -327,6 +336,92 @@ async def test_validator_registry_dispatches_by_protocol(tmp_path: Path) -> None
     assert validator.name == "official-hysteria"
     assert xray_validator is not None
     assert xray_validator.name == "xray-core"
+
+
+@pytest.mark.asyncio
+async def test_xray_registry_validation_generates_and_validates_config(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = tmp_path / "links.txt"
+    path.write_text(_vless_link(), encoding="utf-8")
+    seen: dict[str, Any] = {}
+
+    monkeypatch.setattr(
+        "xray_subscription_analyzer.validators.xray.configured_binaries",
+        lambda: [XrayBinary(path=tmp_path / "xray", label="mock")],
+    )
+    monkeypatch.setattr(
+        "xray_subscription_analyzer.validators.xray.detect_version",
+        lambda _binary: "Xray mock",
+    )
+
+    def fake_validate_config_file(
+        config_path: Path,
+        *,
+        binaries: list[XrayBinary],
+        timeout_seconds: float = 10.0,
+    ) -> list[XrayValidationResult]:
+        _ = timeout_seconds
+        payload = json.loads(config_path.read_text(encoding="utf-8"))
+        seen["payload"] = payload
+        return [
+            XrayValidationResult(
+                config_path=str(config_path),
+                binary=str(binaries[0].path),
+                label=binaries[0].label,
+                version="Xray mock",
+                valid=True,
+                duration_ms=1.0,
+                stdout="",
+                stderr="",
+            )
+        ]
+
+    monkeypatch.setattr(
+        "xray_subscription_analyzer.validators.xray.validate_config_file",
+        fake_validate_config_file,
+    )
+
+    report = await inspect_input(
+        str(path),
+        profile_name="generic",
+        output=tmp_path / "report.json",
+        output_format="json",
+        config=AppConfig(),
+        validate_protocols=True,
+    )
+
+    assert report.validation[0].validator == "xray-core"
+    assert report.validation[0].state == "valid"
+    assert report.validation[0].generated_config_label == "generated_validated"
+    payload = seen["payload"]
+    assert payload["outbounds"][0]["protocol"] == "vless"
+    assert payload["outbounds"][1]["protocol"] == "freedom"
+    assert payload["outbounds"][2]["protocol"] == "blackhole"
+
+
+@pytest.mark.asyncio
+async def test_xray_registry_validation_reports_generation_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "xray_subscription_analyzer.validators.xray.configured_binaries",
+        lambda: [XrayBinary(path=tmp_path / "xray", label="mock")],
+    )
+    monkeypatch.setattr(
+        "xray_subscription_analyzer.validators.xray.detect_version",
+        lambda _binary: "Xray mock",
+    )
+
+    results = await validate_configurations(
+        [_vless_configuration()],
+        registry=ValidatorRegistry(config=AppConfig()),
+    )
+
+    assert results[0].state == "generated_config_failed"
+    assert results[0].valid is False
 
 
 @pytest.mark.asyncio

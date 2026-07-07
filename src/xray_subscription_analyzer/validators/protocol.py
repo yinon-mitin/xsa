@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 from xray_subscription_analyzer.config import AppConfig
 from xray_subscription_analyzer.models import (
@@ -44,13 +44,15 @@ class ValidatorRegistry:
         *,
         config: AppConfig | None = None,
         hysteria2_binary_paths: list[Path] | None = None,
+        artifacts: Any | None = None,
     ) -> None:
         self.config = config or AppConfig()
+        self.artifacts = artifacts
         self._hysteria2 = Hysteria2Validator(
             config=self.config,
             binary_paths=hysteria2_binary_paths,
         )
-        self._xray = XrayCoreValidator(config=self.config)
+        self._xray = XrayCoreValidator(config=self.config, artifacts=artifacts)
 
     def all_validators(self) -> list[ProtocolValidator]:
         """Return concrete validator instances."""
@@ -74,6 +76,7 @@ async def validate_configurations(
     registry: ValidatorRegistry,
     protocol: str | None = None,
     context: ValidationContext | None = None,
+    artifacts: Any | None = None,
 ) -> list[ProtocolValidationResult]:
     """Validate configurations with compatible protocol validators only."""
 
@@ -96,5 +99,7 @@ async def validate_configurations(
                 )
             )
             continue
+        if artifacts is not None and isinstance(validator, XrayCoreValidator):
+            validator.artifacts = artifacts
         results.append(await validator.validate(configuration, effective_context))
     return results

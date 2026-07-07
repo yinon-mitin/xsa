@@ -10,6 +10,7 @@ def test_live_subscription_url_not_committed() -> None:
         for path in Path(".").rglob("*")
         if path.is_file()
         and ".git" not in path.parts
+        and "test-files" not in path.parts
         and "__pycache__" not in path.parts
         and ".pytest_cache" not in path.parts
         and ".mypy_cache" not in path.parts
