@@ -185,6 +185,46 @@ async def test_raw_export_refuses_overwrite_and_force_allows(tmp_path: Path) -> 
     )
 
 
+@pytest.mark.asyncio
+async def test_raw_export_force_removes_stale_files(tmp_path: Path) -> None:
+    first_artifacts = await collect_source_artifacts(
+        "\n".join([_share_link(), _share_link().replace("#Example", "#Example2")]),
+        profile_name="generic",
+        config=AppConfig(),
+    )
+    second_artifacts = await collect_source_artifacts(
+        _share_link(),
+        profile_name="generic",
+        config=AppConfig(),
+    )
+    output_dir = tmp_path / "raw"
+
+    export_source_artifacts(
+        first_artifacts,
+        mode=RawExportMode.ALL,
+        output_dir=output_dir,
+        include_sensitive=True,
+        yes=True,
+        config=AppConfig(),
+    )
+    assert (output_dir / "source-items" / "002-source-item.txt").is_file()
+
+    export_source_artifacts(
+        second_artifacts,
+        mode=RawExportMode.ALL,
+        output_dir=output_dir,
+        include_sensitive=True,
+        yes=True,
+        force=True,
+        config=AppConfig(),
+    )
+
+    manifest = json.loads((output_dir / "manifest.json").read_text())
+    assert len(manifest["configurations"]) == 1
+    assert not (output_dir / "source-items" / "002-source-item.txt").exists()
+    assert not (output_dir / "reconstructed-outbounds" / "002-configuration.json").exists()
+
+
 @pytest.mark.skipif(not hasattr(os, "symlink"), reason="symlink not supported")
 @pytest.mark.asyncio
 async def test_raw_export_refuses_symlink_output(tmp_path: Path) -> None:

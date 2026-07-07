@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import stat
 import uuid
 from dataclasses import dataclass
@@ -164,7 +165,31 @@ def _prepare_export_dir(output_dir: Path, *, force: bool) -> Path:
         raise StorageError("Raw export output directory is not empty; pass --force to overwrite.")
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(root, 0o700)
-    return root.resolve()
+    resolved = root.resolve()
+    if force:
+        _clear_known_export_paths(resolved)
+    return resolved
+
+
+def _clear_known_export_paths(root: Path) -> None:
+    for relative in [
+        "manifest.json",
+        "raw-response",
+        "source-items",
+        "original-outbounds",
+        "reconstructed-outbounds",
+        "client-response",
+        "global",
+    ]:
+        target = root / relative
+        if not target.exists() and not target.is_symlink():
+            continue
+        if target.is_symlink():
+            raise StorageError("Refusing to clear a symlinked raw export path.")
+        if target.is_dir():
+            shutil.rmtree(target)
+        else:
+            target.unlink()
 
 
 def _write_source_item(root: Path, item: SourceItemArtifact, *, force: bool) -> Path | None:
